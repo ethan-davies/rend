@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@theme {
+    /* Prefer locally installed Satoshi when present; otherwise system UI fonts. */
+    --font-sans: 'Satoshi', 'Segoe UI', system-ui, sans-serif;
+    --color-rend-background: #161616;
+    --color-rend-primary: #fff;
+    --color-rend-secondary: #242424;
+    --color-rend-tertiary: #bcbcbc;
+    --color-chart-1: #f2f2f2;
+    --color-chart-2: #9a9a9a;
+    --color-chart-3: #737373;
+    --color-chart-4: #3a3a3a;
+    --color-chart-5: #bcbcbc;
+}
+
+@layer base {
+    body {
+        @apply bg-rend-background select-none;
+    }
+
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: #3a3a3a transparent;
+    }
+
+    *::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+    }
+
+    *::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    *::-webkit-scrollbar-thumb {
+        background-color: #3a3a3a;
+        border: 3px solid transparent;
+        border-radius: 999px;
+        background-clip: padding-box;
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+        background-color: #4f4f4f;
+    }
+}

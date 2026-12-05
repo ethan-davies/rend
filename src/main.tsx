@@ -1,0 +1,26 @@
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+
+import Layout from './components/Layout'
+
+import Library from './pages/Library'
+import Statistics from './pages/Statistics'
+
+ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+    <React.StrictMode>
+        <BrowserRouter>
+            <Layout>
+                <Routes>
+                    <Route path="/" element={<Library />} />
+                    <Route path="/statistics" element={<Statistics />} />
+                    <Route
+                        path="/achievements"
+                        element={<Navigate to="/statistics" replace />}
+                    />
+                </Routes>
+            </Layout>
+        </BrowserRouter>
+    </React.StrictMode>,
+)
