@@ -8,7 +8,7 @@ import {
     type Game,
     type Launcher,
 } from '../../lib/games'
-import GameMenu from './GameMenu'
+import GameMenu, { type CollectionChoice } from './GameMenu'
 import Icon from './Icon'
 
 const LAUNCHER_LABEL: Record<Launcher, string> = {
@@ -32,7 +32,13 @@ type Props = {
     installDisabled?: boolean
     installOpensDetails?: boolean
     onInstall?: () => void
+    collections?: CollectionChoice[]
+    inQuickLaunch?: boolean
+    quickLaunchFull?: boolean
     onToggleFavourite: () => void
+    onToggleQuickLaunch?: () => void
+    onToggleCollection?: (id: string) => void
+    onCreateCollection?: () => void
     onRename: (title: string) => void
     onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
 }
@@ -52,7 +58,13 @@ export default function GameCard({
     installDisabled = false,
     installOpensDetails = false,
     onInstall,
+    collections = [],
+    inQuickLaunch = false,
+    quickLaunchFull = false,
     onToggleFavourite,
+    onToggleQuickLaunch,
+    onToggleCollection,
+    onCreateCollection,
     onRename,
     onArtOverride,
 }: Props) {
@@ -145,7 +157,13 @@ export default function GameCard({
             game={game}
             title={title}
             favourite={favourite}
+            collections={collections}
+            inQuickLaunch={inQuickLaunch}
+            quickLaunchFull={quickLaunchFull}
             onToggleFavourite={onToggleFavourite}
+            onToggleQuickLaunch={onToggleQuickLaunch ?? (() => {})}
+            onToggleCollection={onToggleCollection ?? (() => {})}
+            onCreateCollection={onCreateCollection ?? (() => {})}
             onRename={onRename}
             onArtOverride={onArtOverride}
         />

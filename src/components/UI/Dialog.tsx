@@ -25,11 +25,19 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 const DialogContent = React.forwardRef<
     React.ComponentRef<typeof DialogPrimitive.Content>,
     React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onCloseAutoFocus, ...props }, ref) => (
     <DialogPortal>
         <DialogOverlay />
         <DialogPrimitive.Content
             ref={ref}
+            onCloseAutoFocus={(event) => {
+                onCloseAutoFocus?.(event)
+                // A menu that opened this dialog can leave body pointer-events
+                // stuck at none, which blocks the whole window after close.
+                window.setTimeout(() => {
+                    document.body.style.pointerEvents = ''
+                }, 0)
+            }}
             className={classNames(
                 'fixed top-1/2 left-1/2 z-50 grid w-full max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-white/10 bg-rend-card p-6 text-rend-primary shadow-lg shadow-black/40 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
                 className,

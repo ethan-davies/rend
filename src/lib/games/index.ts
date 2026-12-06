@@ -37,12 +37,22 @@ export {
     FALLBACK_BANNER,
 } from './cache'
 export {
+    createCollection,
+    deleteCollection,
     displayTitle,
+    getPrefsSnapshot,
     loadPrefs,
+    MAX_QUICK_LAUNCH,
+    renameCollection,
     setArtOverride,
+    setCollectionOpen,
     setDisplayTitle,
+    subscribePrefs,
+    toggleCollectionGame,
     toggleFavourite,
+    toggleQuickLaunch,
     type ArtSlot,
+    type Collection,
     type LibraryPrefs,
 } from './prefs'
 export {

@@ -1,9 +1,18 @@
 export type ArtSlot = 'banner' | 'cover' | 'logo'
 
+export interface Collection {
+    id: string
+    name: string
+    gameIds: string[]
+    open: boolean
+}
+
 export interface LibraryPrefs {
     favourites: string[]
     titles: Record<string, string>
     art: Record<string, Partial<Record<ArtSlot, string>>>
+    collections: Collection[]
+    quickLaunch: string[]
 }
 
 const KEY = 'rend.library:v1'
@@ -11,16 +20,76 @@ const ART_SLOTS: ArtSlot[] = ['banner', 'cover', 'logo']
 const ART_FILENAME =
     /^[a-zA-Z0-9._-]+\.override\.(banner|cover|logo)\.(jpg|png|webp|gif|avif)$/
 const MAX_TITLE = 120
+const MAX_ID = 200
+const MAX_COLLECTION_ID = 80
+export const MAX_QUICK_LAUNCH = 5
+
+const listeners = new Set<() => void>()
 
 function empty(): LibraryPrefs {
-    return { favourites: [], titles: {}, art: {} }
+    return {
+        favourites: [],
+        titles: {},
+        art: {},
+        collections: [],
+        quickLaunch: [],
+    }
 }
 
 function isArtFilename(name: string): boolean {
     return !name.includes('..') && ART_FILENAME.test(name)
 }
 
-export function loadPrefs(): LibraryPrefs {
+function isGameId(id: unknown): id is string {
+    return typeof id === 'string' && id.length > 0 && id.length <= MAX_ID
+}
+
+function loadCollections(value: unknown): Collection[] {
+    if (!Array.isArray(value)) return []
+    const seen = new Set<string>()
+    const collections: Collection[] = []
+    for (const item of value) {
+        if (!item || typeof item !== 'object') continue
+        const record = item as Partial<Collection>
+        if (
+            typeof record.id !== 'string' ||
+            record.id.length === 0 ||
+            record.id.length > MAX_COLLECTION_ID ||
+            seen.has(record.id)
+        ) {
+            continue
+        }
+        if (typeof record.name !== 'string') continue
+        const name = record.name.trim().slice(0, MAX_TITLE)
+        if (!name) continue
+        seen.add(record.id)
+        const gameIds = Array.isArray(record.gameIds)
+            ? Array.from(new Set(record.gameIds.filter(isGameId)))
+            : []
+        collections.push({
+            id: record.id,
+            name,
+            gameIds,
+            open: record.open !== false,
+        })
+    }
+    return collections
+}
+
+function loadQuickLaunch(value: unknown): string[] {
+    if (!Array.isArray(value)) return []
+    const ids: string[] = []
+    const seen = new Set<string>()
+    for (const id of value) {
+        if (!isGameId(id) || seen.has(id)) continue
+        seen.add(id)
+        ids.push(id)
+        if (ids.length >= MAX_QUICK_LAUNCH) break
+    }
+    return ids
+}
+
+function readStored(): LibraryPrefs {
     try {
         const raw = localStorage.getItem(KEY)
         if (!raw) return empty()
@@ -29,16 +98,7 @@ export function loadPrefs(): LibraryPrefs {
         const record = parsed as Partial<LibraryPrefs>
 
         const favourites = Array.isArray(record.favourites)
-            ? Array.from(
-                  new Set(
-                      record.favourites.filter(
-                          (id): id is string =>
-                              typeof id === 'string' &&
-                              id.length > 0 &&
-                              id.length <= 200,
-                      ),
-                  ),
-              )
+            ? Array.from(new Set(record.favourites.filter(isGameId)))
             : []
 
         const titles: Record<string, string> = {}
@@ -46,7 +106,7 @@ export function loadPrefs(): LibraryPrefs {
             for (const [id, title] of Object.entries(record.titles)) {
                 if (typeof title !== 'string') continue
                 const next = title.trim()
-                if (!next || id.length > 200) continue
+                if (!next || id.length > MAX_ID) continue
                 titles[id] = next.slice(0, MAX_TITLE)
             }
         }
@@ -54,7 +114,7 @@ export function loadPrefs(): LibraryPrefs {
         const art: LibraryPrefs['art'] = {}
         if (record.art && typeof record.art === 'object') {
             for (const [id, slots] of Object.entries(record.art)) {
-                if (!slots || typeof slots !== 'object' || id.length > 200) {
+                if (!slots || typeof slots !== 'object' || id.length > MAX_ID) {
                     continue
                 }
                 const kept: Partial<Record<ArtSlot, string>> = {}
@@ -71,19 +131,44 @@ export function loadPrefs(): LibraryPrefs {
             }
         }
 
-        return { favourites, titles, art }
+        return {
+            favourites,
+            titles,
+            art,
+            collections: loadCollections(record.collections),
+            quickLaunch: loadQuickLaunch(record.quickLaunch),
+        }
     } catch {
         return empty()
     }
 }
 
-function persist(prefs: LibraryPrefs): LibraryPrefs {
+let snapshot = readStored()
+
+export function loadPrefs(): LibraryPrefs {
+    return snapshot
+}
+
+export function getPrefsSnapshot(): LibraryPrefs {
+    return snapshot
+}
+
+export function subscribePrefs(listener: () => void): () => void {
+    listeners.add(listener)
+    return () => {
+        listeners.delete(listener)
+    }
+}
+
+function commit(prefs: LibraryPrefs): LibraryPrefs {
+    snapshot = prefs
     try {
         localStorage.setItem(KEY, JSON.stringify(prefs))
     } catch {
         // Private mode, a full disk, or disabled storage should not break the UI.
     }
-    return prefs
+    for (const listener of listeners) listener()
+    return snapshot
 }
 
 export function displayTitle(
@@ -93,39 +178,112 @@ export function displayTitle(
     return prefs.titles[game.id] ?? game.title
 }
 
-export function toggleFavourite(prefs: LibraryPrefs, id: string): LibraryPrefs {
-    const favourites = prefs.favourites.includes(id)
-        ? prefs.favourites.filter((item) => item !== id)
-        : [...prefs.favourites, id]
-    return persist({ ...prefs, favourites })
+export function toggleFavourite(id: string): LibraryPrefs {
+    const favourites = snapshot.favourites.includes(id)
+        ? snapshot.favourites.filter((item) => item !== id)
+        : [...snapshot.favourites, id]
+    return commit({ ...snapshot, favourites })
 }
 
 // Empty or unchanged names drop the override. The scanner title is never written.
 export function setDisplayTitle(
-    prefs: LibraryPrefs,
     id: string,
     title: string,
     original: string,
 ): LibraryPrefs {
     const next = title.trim().slice(0, MAX_TITLE)
-    const titles = { ...prefs.titles }
+    const titles = { ...snapshot.titles }
     if (!next || next === original) delete titles[id]
     else titles[id] = next
-    return persist({ ...prefs, titles })
+    return commit({ ...snapshot, titles })
 }
 
 export function setArtOverride(
-    prefs: LibraryPrefs,
     id: string,
     slot: ArtSlot,
     filename: string,
 ): LibraryPrefs {
-    if (!isArtFilename(filename)) return prefs
-    return persist({
-        ...prefs,
+    if (!isArtFilename(filename)) return snapshot
+    return commit({
+        ...snapshot,
         art: {
-            ...prefs.art,
-            [id]: { ...prefs.art[id], [slot]: filename },
+            ...snapshot.art,
+            [id]: { ...snapshot.art[id], [slot]: filename },
         },
+    })
+}
+
+export function createCollection(name: string, gameId?: string): string | null {
+    const next = name.trim().slice(0, MAX_TITLE)
+    if (!next) return null
+    const id = crypto.randomUUID()
+    const gameIds = gameId && isGameId(gameId) ? [gameId] : []
+    commit({
+        ...snapshot,
+        collections: [
+            ...snapshot.collections,
+            { id, name: next, gameIds, open: true },
+        ],
+    })
+    return id
+}
+
+export function renameCollection(id: string, name: string): LibraryPrefs {
+    const next = name.trim().slice(0, MAX_TITLE)
+    if (!next) return snapshot
+    return commit({
+        ...snapshot,
+        collections: snapshot.collections.map((collection) =>
+            collection.id === id ? { ...collection, name: next } : collection,
+        ),
+    })
+}
+
+export function deleteCollection(id: string): LibraryPrefs {
+    return commit({
+        ...snapshot,
+        collections: snapshot.collections.filter(
+            (collection) => collection.id !== id,
+        ),
+    })
+}
+
+export function toggleCollectionGame(
+    collectionId: string,
+    gameId: string,
+): LibraryPrefs {
+    return commit({
+        ...snapshot,
+        collections: snapshot.collections.map((collection) => {
+            if (collection.id !== collectionId) return collection
+            const gameIds = collection.gameIds.includes(gameId)
+                ? collection.gameIds.filter((item) => item !== gameId)
+                : [...collection.gameIds, gameId]
+            return { ...collection, gameIds }
+        }),
+    })
+}
+
+export function setCollectionOpen(id: string, open: boolean): LibraryPrefs {
+    return commit({
+        ...snapshot,
+        collections: snapshot.collections.map((collection) =>
+            collection.id === id ? { ...collection, open } : collection,
+        ),
+    })
+}
+
+export function toggleQuickLaunch(id: string): LibraryPrefs {
+    if (!isGameId(id)) return snapshot
+    if (snapshot.quickLaunch.includes(id)) {
+        return commit({
+            ...snapshot,
+            quickLaunch: snapshot.quickLaunch.filter((item) => item !== id),
+        })
+    }
+    if (snapshot.quickLaunch.length >= MAX_QUICK_LAUNCH) return snapshot
+    return commit({
+        ...snapshot,
+        quickLaunch: [...snapshot.quickLaunch, id],
     })
 }

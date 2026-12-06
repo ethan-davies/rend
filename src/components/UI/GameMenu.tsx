@@ -17,20 +17,36 @@ import {
 } from '../../lib/games'
 import {
     DropdownMenu,
+    DropdownMenuCheckboxItem,
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from './DropdownMenu'
 import Icon, { type Icon as IconName } from './Icon'
 
 const MAX_TITLE = 120
 
+export type CollectionChoice = {
+    id: string
+    name: string
+    checked: boolean
+}
+
 type Props = {
     game: Game
     title: string
     favourite: boolean
+    collections: CollectionChoice[]
+    inQuickLaunch: boolean
+    quickLaunchFull: boolean
     onToggleFavourite: () => void
+    onToggleQuickLaunch: () => void
+    onToggleCollection: (id: string) => void
+    onCreateCollection: () => void
     onRename: (title: string) => void
     onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
 }
@@ -39,7 +55,13 @@ export default function GameMenu({
     game,
     title,
     favourite,
+    collections,
+    inQuickLaunch,
+    quickLaunchFull,
     onToggleFavourite,
+    onToggleQuickLaunch,
+    onToggleCollection,
+    onCreateCollection,
     onRename,
     onArtOverride,
 }: Props) {
@@ -131,11 +153,11 @@ export default function GameMenu({
             <DropdownMenu open={open} onOpenChange={onOpenChange}>
                 <DropdownMenuTrigger
                     aria-label={`Actions for ${title}`}
-                    className="shrink-0 rounded-md p-1 text-rend-tertiary outline-none transition-colors hover:bg-white/10 hover:text-white focus-visible:bg-white/10 data-[state=open]:bg-white/10 data-[state=open]:text-white"
+                    className="shrink-0 rounded-md p-1 text-rend-tertiary outline-none focus-visible:bg-white/10 data-[state=open]:bg-white/10 data-[state=open]:text-white"
                 >
                     <Icon icon="h-dots" size={16} color="currentColor" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuContent align="end" className="w-64">
                     {renaming ? (
                         <form className="p-1.5" onSubmit={saveName}>
                             <label
@@ -205,6 +227,55 @@ export default function GameMenu({
                                 <ItemIcon icon="star" />
                                 {favourite ? 'Unfavourite' : 'Favourite'}
                             </DropdownMenuItem>
+                            <DropdownMenuItem
+                                disabled={!inQuickLaunch && quickLaunchFull}
+                                onSelect={onToggleQuickLaunch}
+                            >
+                                <ItemIcon icon="play" />
+                                {inQuickLaunch
+                                    ? 'Remove from quick launch'
+                                    : quickLaunchFull
+                                      ? 'Quick launch is full'
+                                      : 'Add to quick launch'}
+                            </DropdownMenuItem>
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>
+                                    <ItemIcon icon="books" />
+                                    Add to collection
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent className="max-h-64 w-56 overflow-y-auto">
+                                    {collections.length === 0 ? (
+                                        <DropdownMenuItem disabled>
+                                            No collections yet
+                                        </DropdownMenuItem>
+                                    ) : (
+                                        collections.map((collection) => (
+                                            <DropdownMenuCheckboxItem
+                                                key={collection.id}
+                                                checked={collection.checked}
+                                                className="overflow-hidden"
+                                                onSelect={(event) => {
+                                                    event.preventDefault()
+                                                    onToggleCollection(
+                                                        collection.id,
+                                                    )
+                                                }}
+                                            >
+                                                <span className="truncate">
+                                                    {collection.name}
+                                                </span>
+                                            </DropdownMenuCheckboxItem>
+                                        ))
+                                    )}
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                        onSelect={onCreateCollection}
+                                    >
+                                        <ItemIcon icon="plus" />
+                                        New collection
+                                    </DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onSelect={() => pickArt('cover')}>
                                 <ItemIcon icon="image" />

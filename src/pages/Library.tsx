@@ -14,9 +14,35 @@ import Icon from '../components/UI/Icon'
 import { Input } from '../components/UI/Input'
 import { Skeleton } from '../components/UI/Skeleton'
 import Button from '../components/UI/Button'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '../components/UI/AlertDialog'
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '../components/UI/Dialog'
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '../components/UI/DropdownMenu'
 import { igdbStatus } from '../lib/igdb'
 import {
     FALLBACK_BANNER,
+    createCollection,
+    deleteCollection,
     displayTitle,
     formatLastPlayed,
     formatPlaytime,
@@ -25,6 +51,7 @@ import {
     getGames,
     getLibrary,
     getPlaySnapshot,
+    getPrefsSnapshot,
     getSteamArt,
     getSteamSnapshot,
     install,
@@ -35,13 +62,20 @@ import {
     openSteamPage,
     playGame,
     refreshInstallProgress,
+    renameCollection,
     setArtOverride,
+    setCollectionOpen,
     setDisplayTitle,
     setTrackedGames,
     subscribePlay,
+    subscribePrefs,
     subscribeSteam,
+    toggleCollectionGame,
     toggleFavourite,
+    toggleQuickLaunch,
+    MAX_QUICK_LAUNCH,
     type ArtSlot,
+    type Collection,
     type Game,
     type SteamGame,
     type SteamLibraryEntry,
@@ -124,7 +158,13 @@ export default function Library() {
     const [games, setGames] = useState<Game[]>([])
     const [entries, setEntries] = useState<SteamLibraryEntry[]>([])
     const [banners, setBanners] = useState<Record<string, string>>({})
-    const [prefs, setPrefs] = useState(loadPrefs)
+    const prefs = useSyncExternalStore(subscribePrefs, getPrefsSnapshot)
+    const [nameDialog, setNameDialog] = useState<
+        | { mode: 'create'; gameId?: string }
+        | { mode: 'rename'; id: string; name: string }
+        | null
+    >(null)
+    const [deleteTarget, setDeleteTarget] = useState<Collection | null>(null)
     const [loading, setLoading] = useState(true)
     const [query, setQuery] = useState('')
     const [favouritesOpen, setFavouritesOpen] = useState(readFavouritesOpen)
@@ -293,6 +333,22 @@ export default function Library() {
         return list
     }, [games, prefs, query, filter])
 
+    const visibleCollections = useMemo(() => {
+        if (filter === 'not-installed') return []
+        const byId = new Map(games.map((game) => [game.id, game]))
+        const sections: { collection: Collection; games: Game[] }[] = []
+        for (const collection of prefs.collections) {
+            const grouped: Game[] = []
+            for (const id of collection.gameIds) {
+                const game = byId.get(id)
+                if (game && matchesQuery(prefs, game, query)) grouped.push(game)
+            }
+            if (query.trim() && grouped.length === 0) continue
+            sections.push({ collection, games: grouped })
+        }
+        return sections
+    }, [filter, games, prefs, query])
+
     const featured = useMemo(() => {
         let best: Game | null = null
         let bestAt = -1
@@ -388,23 +444,27 @@ export default function Library() {
                     }
                 })()
             }}
-            onToggleFavourite={() =>
-                setPrefs((current) => toggleFavourite(current, item.game.id))
-            }
+            collections={prefs.collections.map((collection) => ({
+                id: collection.id,
+                name: collection.name,
+                checked: collection.gameIds.includes(item.game.id),
+            }))}
+            inQuickLaunch={prefs.quickLaunch.includes(item.game.id)}
+            quickLaunchFull={prefs.quickLaunch.length >= MAX_QUICK_LAUNCH}
+            onToggleFavourite={() => toggleFavourite(item.game.id)}
+            onToggleQuickLaunch={() => toggleQuickLaunch(item.game.id)}
+            onToggleCollection={(id) => toggleCollectionGame(id, item.game.id)}
+            onCreateCollection={() => {
+                // Let the game menu release its pointer lock before the dialog opens.
+                window.setTimeout(() => {
+                    setNameDialog({ mode: 'create', gameId: item.game.id })
+                }, 0)
+            }}
             onRename={(title) =>
-                setPrefs((current) =>
-                    setDisplayTitle(
-                        current,
-                        item.game.id,
-                        title,
-                        item.game.title,
-                    ),
-                )
+                setDisplayTitle(item.game.id, title, item.game.title)
             }
             onArtOverride={(slot: ArtSlot, filename: string, url: string) => {
-                setPrefs((current) =>
-                    setArtOverride(current, item.game.id, slot, filename),
-                )
+                setArtOverride(item.game.id, slot, filename)
                 if (slot !== 'banner') return
                 setBanners((current) => ({
                     ...current,
@@ -621,6 +681,102 @@ export default function Library() {
                 </section>
             ) : null}
 
+            {visibleCollections.map(({ collection, games: grouped }) => (
+                <section key={collection.id} className="mt-8 px-6">
+                    <div className="flex items-center gap-1">
+                        <button
+                            type="button"
+                            className="flex min-w-0 items-center gap-2 border-0 bg-transparent p-0 text-left text-xl font-medium text-rend-primary"
+                            aria-expanded={collection.open}
+                            onClick={() =>
+                                setCollectionOpen(
+                                    collection.id,
+                                    !collection.open,
+                                )
+                            }
+                        >
+                            <Icon
+                                icon="chevron"
+                                size={16}
+                                aria-hidden
+                                className={
+                                    collection.open
+                                        ? 'shrink-0 transition-transform'
+                                        : 'shrink-0 -rotate-90 transition-transform'
+                                }
+                            />
+                            <span className="truncate">{collection.name}</span>
+                        </button>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger
+                                aria-label={`Actions for ${collection.name}`}
+                                className="rounded-md p-1 text-rend-tertiary outline-none transition-colors hover:bg-white/10 hover:text-white focus-visible:bg-white/10 data-[state=open]:bg-white/10 data-[state=open]:text-white"
+                            >
+                                <Icon
+                                    icon="h-dots"
+                                    size={16}
+                                    color="currentColor"
+                                />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" className="w-40">
+                                <DropdownMenuItem
+                                    onSelect={() => {
+                                        const target = collection
+                                        window.setTimeout(() => {
+                                            setNameDialog({
+                                                mode: 'rename',
+                                                id: target.id,
+                                                name: target.name,
+                                            })
+                                        }, 0)
+                                    }}
+                                >
+                                    Rename
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onSelect={() => {
+                                        const target = collection
+                                        window.setTimeout(() => {
+                                            setDeleteTarget(target)
+                                        }, 0)
+                                    }}
+                                >
+                                    Delete
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
+                    {collection.open ? (
+                        grouped.length > 0 ? (
+                            <div
+                                className={`mt-6 ${view === 'grid' ? 'grid grid-cols-3 gap-6' : 'flex flex-col gap-2'}`}
+                            >
+                                {grouped.map((game) =>
+                                    renderCard(
+                                        toCard(
+                                            game,
+                                            game.launcher === 'steam'
+                                                ? entryByApp.get(game.appId)
+                                                : undefined,
+                                            'play',
+                                            true,
+                                            prefs,
+                                            favouriteIds,
+                                            play,
+                                            now,
+                                        ),
+                                    ),
+                                )}
+                            </div>
+                        ) : (
+                            <p className="mt-4 text-sm text-rend-tertiary">
+                                No games in this collection.
+                            </p>
+                        )
+                    ) : null}
+                </section>
+            ))}
+
             <div className="mt-8 px-6">
                 <h1 className="text-xl font-medium text-rend-primary">
                     Your Library
@@ -660,6 +816,52 @@ export default function Library() {
                     renderItem={renderCard}
                 />
             ) : null}
+
+            <CollectionNameDialog
+                dialog={nameDialog}
+                onOpenChange={(open) => {
+                    if (!open) setNameDialog(null)
+                }}
+                onSubmit={(name) => {
+                    if (!nameDialog) return
+                    if (nameDialog.mode === 'create') {
+                        if (!createCollection(name, nameDialog.gameId)) return
+                    } else {
+                        renameCollection(nameDialog.id, name)
+                    }
+                    setNameDialog(null)
+                }}
+            />
+            <AlertDialog
+                open={deleteTarget !== null}
+                onOpenChange={(open) => {
+                    if (!open) setDeleteTarget(null)
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>
+                            Delete {deleteTarget?.name}?
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Games stay in your library. This only removes the
+                            collection.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => {
+                                if (!deleteTarget) return
+                                deleteCollection(deleteTarget.id)
+                                setDeleteTarget(null)
+                            }}
+                        >
+                            Delete
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     )
 }
@@ -801,7 +1003,13 @@ function LibraryCard({
     installDisabled,
     installOpensDetails,
     onInstall,
+    collections,
+    inQuickLaunch,
+    quickLaunchFull,
     onToggleFavourite,
+    onToggleQuickLaunch,
+    onToggleCollection,
+    onCreateCollection,
     onRename,
     onArtOverride,
 }: {
@@ -810,7 +1018,13 @@ function LibraryCard({
     installDisabled: boolean
     installOpensDetails: boolean
     onInstall: () => void
+    collections: { id: string; name: string; checked: boolean }[]
+    inQuickLaunch: boolean
+    quickLaunchFull: boolean
     onToggleFavourite: () => void
+    onToggleQuickLaunch: () => void
+    onToggleCollection: (id: string) => void
+    onCreateCollection: () => void
     onRename: (title: string) => void
     onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
 }) {
@@ -848,7 +1062,13 @@ function LibraryCard({
             installDisabled={installDisabled}
             installOpensDetails={installOpensDetails}
             onInstall={onInstall}
+            collections={collections}
+            inQuickLaunch={inQuickLaunch}
+            quickLaunchFull={quickLaunchFull}
             onToggleFavourite={onToggleFavourite}
+            onToggleQuickLaunch={onToggleQuickLaunch}
+            onToggleCollection={onToggleCollection}
+            onCreateCollection={onCreateCollection}
             onRename={onRename}
             onArtOverride={onArtOverride}
         />
@@ -865,6 +1085,7 @@ function VirtualGameList({
     renderItem: (item: RowCard) => ReactNode
 }) {
     const anchorRef = useRef<HTMLDivElement>(null)
+    const marginRef = useRef<number | null>(null)
     const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null)
     const [scrollMargin, setScrollMargin] = useState(0)
     const columns = view === 'grid' ? 3 : 1
@@ -874,22 +1095,40 @@ function VirtualGameList({
         setScrollEl(findScrollParent(anchorRef.current))
     }, [])
 
-    useLayoutEffect(() => {
+    const measureMargin = () => {
         const node = anchorRef.current
         if (!node || !scrollEl) return
-        const measure = () => {
-            setScrollMargin(
-                node.getBoundingClientRect().top -
-                    scrollEl.getBoundingClientRect().top +
-                    scrollEl.scrollTop,
-            )
+        const next = Math.round(
+            node.getBoundingClientRect().top -
+                scrollEl.getBoundingClientRect().top +
+                scrollEl.scrollTop,
+        )
+        const prev = marginRef.current
+        if (prev === null) {
+            marginRef.current = next
+        } else if (Math.abs(next - prev) >= 2) {
+            // Content above the list changed height. Move scroll with it
+            // before paint so the games on screen stay put.
+            scrollEl.scrollTop += next - prev
+            marginRef.current = next
         }
-        measure()
-        const observer = new ResizeObserver(measure)
+        const settled = marginRef.current ?? next
+        setScrollMargin((current) => (current === settled ? current : settled))
+    }
+    const measureRef = useRef(measureMargin)
+    measureRef.current = measureMargin
+
+    useLayoutEffect(() => {
+        measureRef.current()
+    })
+
+    useLayoutEffect(() => {
+        if (!scrollEl) return
+        const observer = new ResizeObserver(() => measureRef.current())
         const root = scrollEl.firstElementChild
         if (root) observer.observe(root)
         return () => observer.disconnect()
-    }, [scrollEl, items.length, view])
+    }, [scrollEl])
 
     const virtualizer = useVirtualizer({
         count: rowCount,
@@ -1000,6 +1239,77 @@ function ListRowSkeleton() {
             </div>
             <Skeleton className="size-6 shrink-0" />
         </div>
+    )
+}
+
+function CollectionNameDialog({
+    dialog,
+    onOpenChange,
+    onSubmit,
+}: {
+    dialog:
+        | { mode: 'create'; gameId?: string }
+        | { mode: 'rename'; id: string; name: string }
+        | null
+    onOpenChange: (open: boolean) => void
+    onSubmit: (name: string) => void
+}) {
+    const [draft, setDraft] = useState('')
+
+    useEffect(() => {
+        if (!dialog) return
+        setDraft(dialog.mode === 'rename' ? dialog.name : '')
+    }, [dialog])
+
+    return (
+        <Dialog open={dialog !== null} onOpenChange={onOpenChange}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>
+                        {dialog?.mode === 'rename'
+                            ? 'Rename collection'
+                            : 'New collection'}
+                    </DialogTitle>
+                    <DialogDescription>
+                        {dialog?.mode === 'rename'
+                            ? 'This name is only shown in your library.'
+                            : 'Group games into a section on your library.'}
+                    </DialogDescription>
+                </DialogHeader>
+                <form
+                    onSubmit={(event) => {
+                        event.preventDefault()
+                        onSubmit(draft)
+                    }}
+                >
+                    <Input
+                        value={draft}
+                        maxLength={120}
+                        autoFocus
+                        aria-label="Collection name"
+                        placeholder="Collection name"
+                        onChange={(event) => setDraft(event.target.value)}
+                    />
+                    <DialogFooter className="mt-4">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => onOpenChange(false)}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="submit"
+                            variant="primary"
+                            disabled={!draft.trim()}
+                            className="disabled:opacity-50"
+                        >
+                            Save
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
     )
 }
 
