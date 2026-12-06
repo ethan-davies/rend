@@ -1,13 +1,19 @@
+import { invoke } from '@tauri-apps/api/core'
 import { spawn } from './child_process'
 import type { Game } from './types'
 import { openUrl } from './util'
 import { getRiotClientPath } from './riot'
 
-export async function launchGame(game: Game): Promise<void> {
+export interface LaunchedProcess {
+    pid: number
+    exe: string
+}
+
+export async function launchGame(game: Game): Promise<LaunchedProcess | null> {
     switch (game.launcher) {
         case 'steam':
             openUrl(`steam://rungameid/${game.appId}`)
-            return
+            return null
 
         case 'epic': {
             // Launcher expects namespace:catalogItemId:appName, URL-encoded.
@@ -17,7 +23,7 @@ export async function launchGame(game: Game): Promise<void> {
             openUrl(
                 `com.epicgames.launcher://apps/${ref}?action=launch&silent=true`,
             )
-            return
+            return null
         }
 
         case 'riot': {
@@ -31,7 +37,36 @@ export async function launchGame(game: Game): Promise<void> {
                 ],
                 { detached: true, stdio: 'ignore' },
             ).unref()
-            return
+            return null
         }
+
+        case 'custom':
+            return spawnCustom(game.targetPath, game.command, game.cwd ?? '')
     }
+}
+
+async function spawnCustom(
+    target: string,
+    command: string,
+    cwd: string,
+): Promise<LaunchedProcess> {
+    const spawned = await invoke<unknown>('spawn_game', {
+        target,
+        command,
+        cwd,
+    })
+    if (!spawned || typeof spawned !== 'object') {
+        throw new Error('Could not start the game.')
+    }
+    const record = spawned as { pid?: unknown; exe?: unknown }
+    if (
+        typeof record.pid !== 'number' ||
+        !Number.isFinite(record.pid) ||
+        record.pid <= 0 ||
+        typeof record.exe !== 'string' ||
+        !record.exe
+    ) {
+        throw new Error('Could not start the game.')
+    }
+    return { pid: Math.floor(record.pid), exe: record.exe }
 }

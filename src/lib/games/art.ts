@@ -169,6 +169,14 @@ export async function getGameArt(
     steamGridDbKey?: string,
 ): Promise<GameArt> {
     if (game.launcher === 'steam') return getSteamArt(game.appId)
+    if (game.launcher === 'custom') {
+        if (!steamGridDbKey) return {}
+        try {
+            return await getSteamGridDbArt(game.title, steamGridDbKey)
+        } catch {
+            return {}
+        }
+    }
 
     const art =
         game.launcher === 'epic'

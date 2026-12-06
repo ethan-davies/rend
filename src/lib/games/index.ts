@@ -2,11 +2,19 @@ import type { Game } from './types'
 import { getSteamGames } from './steam'
 import { getEpicGames } from './epic'
 import { getRiotGames } from './riot'
+import { getCustomGames } from './custom'
 
 export * from './types'
 export { getSteamGames } from './steam'
 export { getEpicGames } from './epic'
 export { getRiotGames } from './riot'
+export {
+    getCustomGames,
+    isDirectExecutable,
+    removeCustomGame,
+    saveCustomGame,
+    type CustomGameDraft,
+} from './custom'
 export { launchGame } from './launch'
 export {
     formatLastPlayed,
@@ -15,6 +23,7 @@ export {
     localDayKey,
     markLaunched,
     closeGame,
+    forgetPlay,
     playGame,
     setTrackedGames,
     startPlayTracker,
@@ -33,6 +42,7 @@ export {
 export {
     getCachedBanner,
     getCachedArt,
+    getSavedArt,
     saveArtOverride,
     FALLBACK_BANNER,
 } from './cache'
@@ -40,6 +50,7 @@ export {
     createCollection,
     deleteCollection,
     displayTitle,
+    forgetGame,
     getPrefsSnapshot,
     loadPrefs,
     MAX_QUICK_LAUNCH,
@@ -92,6 +103,7 @@ export async function getGames(): Promise<Game[]> {
         getSteamGames(),
         getEpicGames(),
         getRiotGames(),
+        getCustomGames(),
     ])
     const games = results.flatMap((result): Game[] =>
         result.status === 'fulfilled' ? result.value : [],

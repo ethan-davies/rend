@@ -47,6 +47,14 @@ function extensionFromFile(file: File): string | null {
     return IMAGE_EXT[file.type] ?? null
 }
 
+export async function getSavedArt(
+    gameId: string,
+    slot: ArtSlot,
+): Promise<string | undefined> {
+    const url = await readOverride(gameId, slot)
+    return url ?? undefined
+}
+
 async function readOverride(
     gameId: string,
     slot: ArtSlot,

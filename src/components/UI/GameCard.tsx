@@ -15,6 +15,7 @@ const LAUNCHER_LABEL: Record<Launcher, string> = {
     steam: 'Steam',
     epic: 'Epic Games',
     riot: 'Riot Games',
+    custom: 'Custom',
 }
 
 type Props = {
@@ -41,6 +42,9 @@ type Props = {
     onCreateCollection?: () => void
     onRename: (title: string) => void
     onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
+    onEdit?: () => void
+    onRemove?: () => void
+    onPlayError?: (message: string) => void
 }
 
 export default function GameCard({
@@ -67,6 +71,9 @@ export default function GameCard({
     onCreateCollection,
     onRename,
     onArtOverride,
+    onEdit,
+    onRemove,
+    onPlayError,
 }: Props) {
     const [broken, setBroken] = useState(false)
 
@@ -135,7 +142,10 @@ export default function GameCard({
                         onInstall?.()
                         return
                     }
-                    void playGame(game).catch(() => {})
+                    onPlayError?.('')
+                    void playGame(game).catch((caught) => {
+                        onPlayError?.(playError(caught))
+                    })
                 }}
                 className="group/image relative block w-full cursor-pointer rounded-lg border-0 bg-transparent p-0 disabled:cursor-default disabled:opacity-60"
             >
@@ -166,6 +176,8 @@ export default function GameCard({
             onCreateCollection={onCreateCollection ?? (() => {})}
             onRename={onRename}
             onArtOverride={onArtOverride}
+            onEdit={onEdit}
+            onRemove={onRemove}
         />
     )
     const name = (
@@ -213,4 +225,10 @@ export default function GameCard({
             </div>
         </div>
     )
+}
+
+function playError(caught: unknown): string {
+    if (typeof caught === 'string' && caught) return caught
+    if (caught instanceof Error && caught.message) return caught.message
+    return 'Could not start the game.'
 }

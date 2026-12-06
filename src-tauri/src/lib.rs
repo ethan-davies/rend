@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::Manager;
 
 mod appinfo;
@@ -11,20 +11,27 @@ mod steam_cmd;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             read_text,
             read_dir,
             path_exists,
+            path_kind,
             reg_query,
             host_home,
             open_url,
             open_dir,
             spawn_detached,
+            spawn_game,
+            running_pids,
+            close_pid,
             running_installs,
             close_install,
             appinfo::steam_app_types,
             art_path,
             write_art,
+            custom_games_read,
+            custom_games_write,
             http_get,
             steam_cmd::steam_set_key,
             steam_cmd::steam_has_key,
@@ -63,6 +70,18 @@ fn read_dir(path: String) -> Result<Vec<String>, String> {
 #[tauri::command]
 fn path_exists(path: String) -> bool {
     Path::new(&path).exists()
+}
+
+#[tauri::command]
+fn path_kind(path: String) -> String {
+    let path = Path::new(path.trim());
+    if path.is_file() {
+        "file".into()
+    } else if path.is_dir() {
+        "dir".into()
+    } else {
+        "missing".into()
+    }
 }
 
 /// Hardcoded to the Steam install path. The frontend cannot query other keys.
@@ -229,6 +248,233 @@ fn spawn_detached(command: String, args: Vec<String>) -> Result<(), String> {
         .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+const MAX_COMMAND_LEN: usize = 2000;
+const MAX_PATH_LEN: usize = 4096;
+const MAX_LAUNCH_ARGS: usize = 32;
+const MAX_WATCHED: usize = 64;
+
+#[derive(serde::Deserialize)]
+struct WatchedProcess {
+    pid: u32,
+    exe: String,
+}
+
+#[derive(serde::Serialize)]
+struct SpawnedGame {
+    pid: u32,
+    exe: String,
+}
+
+/// Start a user-chosen program directly. The command is an executable plus
+/// arguments, never a shell. `{file}` becomes `target` as one argument.
+#[tauri::command]
+fn spawn_game(target: String, command: String, cwd: String) -> Result<SpawnedGame, String> {
+    let target = require_file(&target)?;
+    let command = command.trim();
+    let (exe, args) = if command.is_empty() {
+        if !is_exe(&target) {
+            return Err("This file needs a launch command.".into());
+        }
+        (target, Vec::new())
+    } else {
+        let parsed = split_command(command, &target)?;
+        let exe = require_file(&parsed[0])?;
+        (exe, parsed[1..].to_vec())
+    };
+
+    let directory = if cwd.trim().is_empty() {
+        PathBuf::from(&exe)
+            .parent()
+            .filter(|dir| dir.is_dir())
+            .ok_or_else(|| "The working directory could not be found.".to_string())?
+            .to_path_buf()
+    } else {
+        require_dir(&cwd)?
+    };
+
+    let child = std::process::Command::new(&exe)
+        .args(&args)
+        .current_dir(&directory)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not start the game.".to_string())?;
+
+    Ok(SpawnedGame {
+        pid: child.id(),
+        exe,
+    })
+}
+
+#[tauri::command]
+fn running_pids(watched: Vec<WatchedProcess>) -> Result<Vec<u32>, String> {
+    if watched.len() > MAX_WATCHED {
+        return Err("too many processes".into());
+    }
+    let system = processes()?;
+    let mut alive = Vec::new();
+    for item in watched {
+        if item.pid == 0 || item.exe.trim().is_empty() {
+            continue;
+        }
+        let Some(exe) = process_exe(&system, item.pid) else {
+            continue;
+        };
+        if exe == normalize_path(item.exe.trim()) {
+            alive.push(item.pid);
+        }
+    }
+    Ok(alive)
+}
+
+#[tauri::command]
+fn close_pid(pid: u32, exe: String) -> Result<(), String> {
+    if pid == 0 || exe.trim().is_empty() {
+        return Ok(());
+    }
+    let system = processes()?;
+    let Some(process) = system.process(Pid::from_u32(pid)) else {
+        return Ok(());
+    };
+    let Some(current) = process.exe() else {
+        return Ok(());
+    };
+    if normalize_path(&current.to_string_lossy()) != normalize_path(exe.trim()) {
+        return Ok(());
+    }
+    if process.kill() {
+        Ok(())
+    } else {
+        Err("Could not close the game.".into())
+    }
+}
+
+fn processes() -> Result<System, String> {
+    let mut system = System::new().map_err(|e| e.to_string())?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::Always)
+            .without_tasks(),
+    );
+    Ok(system)
+}
+
+fn process_exe(system: &System, pid: u32) -> Option<String> {
+    let exe = system.process(Pid::from_u32(pid))?.exe()?;
+    let text = normalize_path(&exe.to_string_lossy());
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn require_file(path: &str) -> Result<String, String> {
+    let path = clean_user_path(path)?;
+    if !Path::new(&path).is_file() {
+        return Err("That file could not be found.".into());
+    }
+    Ok(path)
+}
+
+fn require_dir(path: &str) -> Result<PathBuf, String> {
+    let path = clean_user_path(path)
+        .map_err(|_| "The working directory could not be found.".to_string())?;
+    let dir = PathBuf::from(&path);
+    if !dir.is_dir() {
+        return Err("The working directory could not be found.".into());
+    }
+    Ok(dir)
+}
+
+fn clean_user_path(path: &str) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_PATH_LEN
+        || trimmed.chars().any(|ch| ch.is_control())
+        || has_parent_segment(trimmed)
+        || !Path::new(trimmed).is_absolute()
+    {
+        return Err("That file could not be found.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn is_exe(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+fn split_command(command: &str, file: &str) -> Result<Vec<String>, String> {
+    if command.len() > MAX_COMMAND_LEN {
+        return Err("That launch command is too long.".into());
+    }
+    if command
+        .chars()
+        .any(|ch| ch == '\0' || ch == '\n' || ch == '\r')
+    {
+        return Err("The launch command must be a single line.".into());
+    }
+
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut started = false;
+    let mut chars = command.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+            started = true;
+            continue;
+        }
+        if ch == '\\' && in_quotes && chars.peek() == Some(&'"') {
+            chars.next();
+            current.push('"');
+            started = true;
+            continue;
+        }
+        if ch.is_whitespace() && !in_quotes {
+            if started {
+                push_arg(&mut args, &current, file)?;
+                current.clear();
+                started = false;
+            }
+            continue;
+        }
+        current.push(ch);
+        started = true;
+    }
+
+    if in_quotes {
+        return Err("The launch command has an unclosed quote.".into());
+    }
+    if started {
+        push_arg(&mut args, &current, file)?;
+    }
+    if args.is_empty() {
+        return Err("Enter a launch command.".into());
+    }
+    Ok(args)
+}
+
+fn push_arg(args: &mut Vec<String>, current: &str, file: &str) -> Result<(), String> {
+    if args.len() >= MAX_LAUNCH_ARGS {
+        return Err("That launch command is too long.".into());
+    }
+    let arg = current.replace("{file}", file);
+    if arg.len() > MAX_PATH_LEN {
+        return Err("That launch command is too long.".into());
+    }
+    args.push(arg);
     Ok(())
 }
 
@@ -399,6 +645,78 @@ mod tests {
         assert!(install_key(r"relative\game").is_none());
         assert!(install_key(r"C:\Games\Foo\..\Bar").is_none());
     }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::split_command;
+
+    #[test]
+    fn substitutes_file_as_one_argument() {
+        let args = split_command(
+            r#""C:\Emulators\retroarch.exe" -L "C:\cores\snes9x.dll" "{file}""#,
+            r"D:\ROMs\Super Metroid.sfc",
+        )
+        .expect("command");
+        assert_eq!(
+            args,
+            vec![
+                r"C:\Emulators\retroarch.exe",
+                "-L",
+                r"C:\cores\snes9x.dll",
+                r"D:\ROMs\Super Metroid.sfc",
+            ]
+        );
+    }
+
+    #[test]
+    fn unquoted_token_keeps_spaces_in_the_path() {
+        let args = split_command("{file}", r"D:\ROMs\Super Metroid.sfc").expect("command");
+        assert_eq!(args, vec![r"D:\ROMs\Super Metroid.sfc"]);
+    }
+
+    #[test]
+    fn rejects_an_unclosed_quote() {
+        assert!(split_command(r#""C:\Games\game.exe"#, r"C:\Games\game.exe").is_err());
+    }
+}
+
+const MAX_CUSTOM_GAMES_BYTES: usize = 1024 * 1024;
+
+fn custom_games_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("custom-games.json"))
+}
+
+#[tauri::command]
+fn custom_games_read(app: tauri::AppHandle) -> Result<String, String> {
+    match std::fs::read_to_string(custom_games_file(&app)?) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(_) => Err("unreadable".into()),
+    }
+}
+
+#[tauri::command]
+fn custom_games_write(app: tauri::AppHandle, body: String) -> Result<(), String> {
+    if body.len() > MAX_CUSTOM_GAMES_BYTES {
+        return Err("too large".into());
+    }
+    let path = custom_games_file(&app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| "unwritable".to_string())?;
+    }
+    if body.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("unwritable".into()),
+        };
+    }
+    std::fs::write(&path, body).map_err(|_| "unwritable".to_string())
 }
 
 #[tauri::command]

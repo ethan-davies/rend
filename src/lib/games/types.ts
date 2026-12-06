@@ -1,4 +1,4 @@
-export type Launcher = 'epic' | 'steam' | 'riot'
+export type Launcher = 'epic' | 'steam' | 'riot' | 'custom'
 
 export interface BaseGame {
     // Globally unique: `${launcher}:${platformId}`
@@ -33,7 +33,17 @@ export interface RiotGame extends BaseGame {
     vanguardRequired: boolean
 }
 
-export type Game = EpicGame | SteamGame | RiotGame
+export interface CustomGame extends BaseGame {
+    launcher: 'custom'
+    // The .exe, ROM, or other file the user picked.
+    targetPath: string
+    // Empty launches an .exe directly. Otherwise an executable plus arguments.
+    // `{file}` is replaced with targetPath as a single argument.
+    command: string
+    cwd?: string
+}
+
+export type Game = EpicGame | SteamGame | RiotGame | CustomGame
 
 export function gameRoute(id: string): string {
     return `/game/${encodeURIComponent(id)}`

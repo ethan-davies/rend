@@ -273,6 +273,24 @@ export function setCollectionOpen(id: string, open: boolean): LibraryPrefs {
     })
 }
 
+export function forgetGame(id: string): LibraryPrefs {
+    if (!isGameId(id)) return snapshot
+    const titles = { ...snapshot.titles }
+    delete titles[id]
+    const art = { ...snapshot.art }
+    delete art[id]
+    return commit({
+        favourites: snapshot.favourites.filter((item) => item !== id),
+        titles,
+        art,
+        collections: snapshot.collections.map((collection) => ({
+            ...collection,
+            gameIds: collection.gameIds.filter((item) => item !== id),
+        })),
+        quickLaunch: snapshot.quickLaunch.filter((item) => item !== id),
+    })
+}
+
 export function toggleQuickLaunch(id: string): LibraryPrefs {
     if (!isGameId(id)) return snapshot
     if (snapshot.quickLaunch.includes(id)) {

@@ -31,15 +31,17 @@ const LAUNCHER_LABEL: Record<Launcher, string> = {
     steam: 'Steam',
     epic: 'Epic Games',
     riot: 'Riot Games',
+    custom: 'Custom',
 }
 
-const LAUNCHERS: Launcher[] = ['steam', 'epic', 'riot']
+const LAUNCHERS: Launcher[] = ['steam', 'epic', 'riot', 'custom']
 const DAY_COUNT = 30
 
 const LAUNCHER_SWATCH: Record<Launcher, string> = {
     steam: 'var(--color-chart-1)',
     epic: 'var(--color-chart-2)',
     riot: 'var(--color-chart-3)',
+    custom: 'var(--color-chart-4)',
 }
 
 const playtimeConfig = {
@@ -71,6 +73,10 @@ const launcherConfig = {
     riot: {
         label: 'Riot Games',
         color: 'var(--color-chart-3)',
+    },
+    custom: {
+        label: 'Custom',
+        color: 'var(--color-chart-4)',
     },
 } satisfies ChartConfig
 

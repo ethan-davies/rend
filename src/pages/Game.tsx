@@ -5,18 +5,33 @@ import {
     useSyncExternalStore,
     type ReactNode,
 } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import AddGameDialog from '../components/AddGameDialog'
+import Button from '../components/UI/Button'
 import Icon from '../components/UI/Icon'
 import { Skeleton } from '../components/UI/Skeleton'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '../components/UI/AlertDialog'
 import {
     displayTitle,
     getGames,
     getLibrary,
+    getSavedArt,
     getSteamSnapshot,
     install,
     loadPrefs,
     onInstallProgress,
     playGame,
+    removeCustomGame,
+    setDisplayTitle,
     subscribeSteam,
     type Game,
     type Launcher,
@@ -34,6 +49,7 @@ const LAUNCHER_LABEL: Record<Launcher, string> = {
     steam: 'Steam',
     epic: 'Epic Games',
     riot: 'Riot Games',
+    custom: 'Custom',
 }
 
 type MediaSlide =
@@ -43,6 +59,7 @@ type MediaSlide =
 type GameAction = 'play' | 'install' | 'installing'
 
 export default function GamePage() {
+    const navigate = useNavigate()
     const params = useParams()
     const gameId = params.gameId ?? ''
     const [game, setGame] = useState<Game | null>(null)
@@ -53,6 +70,9 @@ export default function GamePage() {
     const [action, setAction] = useState<GameAction>('play')
     const [progress, setProgress] = useState(0)
     const [actionError, setActionError] = useState('')
+    const [savedCover, setSavedCover] = useState<string | null>(null)
+    const [editing, setEditing] = useState(false)
+    const [confirmRemove, setConfirmRemove] = useState(false)
     const [loadedId, setLoadedId] = useState(gameId)
     const steam = useSyncExternalStore(subscribeSteam, getSteamSnapshot)
     if (loadedId !== gameId) {
@@ -65,6 +85,9 @@ export default function GamePage() {
         setAction('play')
         setProgress(0)
         setActionError('')
+        setSavedCover(null)
+        setEditing(false)
+        setConfirmRemove(false)
     }
 
     useEffect(() => {
@@ -136,8 +159,19 @@ export default function GamePage() {
         })
     }, [game])
 
+    useEffect(() => {
+        if (!game) return
+        let cancelled = false
+        void getSavedArt(game.id, 'cover').then((url) => {
+            if (!cancelled) setSavedCover(url ?? null)
+        })
+        return () => {
+            cancelled = true
+        }
+    }, [game])
+
     const title = game ? displayTitle(loadPrefs(), game) : 'Game'
-    const cover = igdbImage(metadata?.cover?.url, 'cover')
+    const cover = savedCover ?? igdbImage(metadata?.cover?.url, 'cover')
     const slides = metadata ? mediaSlides(metadata) : []
     const cells = metadata ? factCells(metadata) : []
     const hasStage = slides.length > 0 || loading
@@ -211,7 +245,10 @@ export default function GamePage() {
                                 actionError={actionError}
                                 installDisabled={!steam.steamFound}
                                 onPlay={() => {
-                                    void playGame(game).catch(() => {})
+                                    setActionError('')
+                                    void playGame(game).catch((caught) => {
+                                        setActionError(messageOf(caught))
+                                    })
                                 }}
                                 onInstall={() => {
                                     if (game.launcher !== 'steam') return
@@ -221,6 +258,22 @@ export default function GamePage() {
                                     })
                                 }}
                             />
+                            {game.launcher === 'custom' ? (
+                                <div className="mt-3 flex gap-2">
+                                    <Button
+                                        variant="secondary"
+                                        onClick={() => setEditing(true)}
+                                    >
+                                        Edit
+                                    </Button>
+                                    <Button
+                                        variant="secondary"
+                                        onClick={() => setConfirmRemove(true)}
+                                    >
+                                        Remove
+                                    </Button>
+                                </div>
+                            ) : null}
                         </div>
                         {hasStage ? (
                             <div className="order-1 min-w-0 overflow-hidden">
@@ -250,6 +303,46 @@ export default function GamePage() {
                 </>
             ) : null}
 
+            {game?.launcher === 'custom' ? (
+                <AddGameDialog
+                    open={editing}
+                    game={game}
+                    onOpenChange={setEditing}
+                    onSaved={(saved) => {
+                        setDisplayTitle(saved.id, saved.title, game.title)
+                        setGame(saved)
+                    }}
+                />
+            ) : null}
+            <AlertDialog open={confirmRemove} onOpenChange={setConfirmRemove}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Remove game</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Remove {title} from your library? This does not
+                            delete the file.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => {
+                                if (game?.launcher !== 'custom') return
+                                const id = game.id
+                                void removeCustomGame(id)
+                                    .then(() => {
+                                        navigate('/')
+                                    })
+                                    .catch((caught) => {
+                                        setActionError(messageOf(caught))
+                                    })
+                            }}
+                        >
+                            Remove
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
             <div className="clear-both">
                 {error ? (
                     <p className="mt-6 text-sm text-rend-primary">

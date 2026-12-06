@@ -49,6 +49,8 @@ type Props = {
     onCreateCollection: () => void
     onRename: (title: string) => void
     onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
+    onEdit?: () => void
+    onRemove?: () => void
 }
 
 export default function GameMenu({
@@ -64,6 +66,8 @@ export default function GameMenu({
     onCreateCollection,
     onRename,
     onArtOverride,
+    onEdit,
+    onRemove,
 }: Props) {
     const navigate = useNavigate()
     const menuId = useId()
@@ -303,6 +307,32 @@ export default function GameMenu({
                                 <ItemIcon icon="pencil" />
                                 Rename
                             </DropdownMenuItem>
+                            {game.launcher === 'custom' &&
+                            onEdit &&
+                            onRemove ? (
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                        onSelect={() => {
+                                            window.setTimeout(() => onEdit(), 0)
+                                        }}
+                                    >
+                                        <ItemIcon icon="pencil" />
+                                        Edit
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => {
+                                            window.setTimeout(
+                                                () => onRemove(),
+                                                0,
+                                            )
+                                        }}
+                                    >
+                                        <ItemIcon icon="close" />
+                                        Remove from library
+                                    </DropdownMenuItem>
+                                </>
+                            ) : null}
                             {error ? (
                                 <p className="px-2 py-1.5 text-xs text-rend-tertiary">
                                     {error}

@@ -21,6 +21,7 @@ export type TrackedGame = {
 }
 
 const KEY = 'rend.play:v1'
+const LAUNCH_KEY = 'rend.custom-sessions:v1'
 const POLL_MS = 5_000
 const CAP_MS = 20_000
 const MAX_SECONDS = 60 * 60 * 24 * 365 * 50
@@ -73,6 +74,12 @@ function withDay(
 
 const listeners = new Set<() => void>()
 const sessions = new Map<string, { lastCreditAt: number }>()
+
+type LaunchSession = {
+    gameId: string
+    pid: number
+    exe: string
+}
 
 let snapshot: PlaySnapshot = {
     stats: loadStats(),
@@ -192,7 +199,8 @@ export async function playGame(game: Game): Promise<void> {
     launchingUntil = Date.now() + LAUNCHING_MS
     emit({ ...snapshot, launchingId: game.id }, false)
     try {
-        await launchGame(game)
+        const launched = await launchGame(game)
+        if (launched) rememberLaunch(game.id, launched.pid, launched.exe)
         markLaunched(game.id)
     } catch (error) {
         if (snapshot.launchingId === game.id) {
@@ -204,10 +212,45 @@ export async function playGame(game: Game): Promise<void> {
 
 const closedUntil = new Map<string, number>()
 
+export function forgetPlay(id: string) {
+    if (!id || id.length > MAX_ID) return
+    sessions.delete(id)
+    closedUntil.delete(id)
+    dropLaunch(id)
+    if (!snapshot.stats[id] && !snapshot.runningIds.includes(id)) return
+    const stats = { ...snapshot.stats }
+    delete stats[id]
+    emit(
+        {
+            stats,
+            runningIds: snapshot.runningIds.filter((item) => item !== id),
+            launchingId:
+                snapshot.launchingId === id ? null : snapshot.launchingId,
+        },
+        true,
+    )
+}
+
 export async function closeGame(game: Game): Promise<void> {
     const root = game.installPath?.trim()
-    if (!root) throw new Error('Game is not installed')
-    await invoke('close_install', { root })
+    const launch = findLaunch(game.id)
+    if (!root && !launch) throw new Error('Game is not installed')
+    let closedPid = false
+    if (launch) {
+        await invoke('close_pid', { pid: launch.pid, exe: launch.exe })
+        dropLaunch(game.id)
+        closedPid = true
+    }
+    if (root) {
+        try {
+            await invoke('close_install', { root })
+        } catch (error) {
+            // A drive-root folder is too broad to close. The spawned process
+            // was already stopped above.
+            if (!(closedPid && errorText(error) === 'invalid install'))
+                throw error
+        }
+    }
     closedUntil.set(game.id, Date.now() + 4_000)
     sessions.delete(game.id)
     emit(
@@ -304,6 +347,7 @@ async function pollOnce() {
 
     const now = Date.now()
     const running = new Set<string>()
+    await collectLaunches(running, now)
     if (Array.isArray(runningRoots)) {
         for (const root of runningRoots) {
             if (typeof root !== 'string') continue
@@ -372,4 +416,102 @@ async function pollOnce() {
         },
         changed,
     )
+}
+
+const MAX_LAUNCHES = 32
+
+function loadLaunches(): LaunchSession[] {
+    try {
+        const raw = localStorage.getItem(LAUNCH_KEY)
+        if (!raw) return []
+        const parsed: unknown = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        const launches: LaunchSession[] = []
+        const seen = new Set<string>()
+        for (const item of parsed) {
+            if (!item || typeof item !== 'object') continue
+            const record = item as Partial<LaunchSession>
+            if (
+                typeof record.gameId !== 'string' ||
+                !record.gameId ||
+                record.gameId.length > MAX_ID ||
+                seen.has(record.gameId)
+            ) {
+                continue
+            }
+            if (
+                typeof record.pid !== 'number' ||
+                !Number.isInteger(record.pid) ||
+                record.pid <= 0
+            ) {
+                continue
+            }
+            if (typeof record.exe !== 'string' || !record.exe) continue
+            seen.add(record.gameId)
+            launches.push({
+                gameId: record.gameId,
+                pid: record.pid,
+                exe: record.exe,
+            })
+            if (launches.length >= MAX_LAUNCHES) break
+        }
+        return launches
+    } catch {
+        return []
+    }
+}
+
+function saveLaunches(launches: LaunchSession[]) {
+    try {
+        localStorage.setItem(LAUNCH_KEY, JSON.stringify(launches))
+    } catch {
+        // A full disk should not stop playtime tracking.
+    }
+}
+
+function rememberLaunch(gameId: string, pid: number, exe: string) {
+    const launches = loadLaunches().filter((item) => item.gameId !== gameId)
+    launches.push({ gameId, pid, exe })
+    saveLaunches(launches.slice(-MAX_LAUNCHES))
+}
+
+function findLaunch(gameId: string): LaunchSession | undefined {
+    return loadLaunches().find((item) => item.gameId === gameId)
+}
+
+function dropLaunch(gameId: string) {
+    const launches = loadLaunches()
+    if (!launches.some((item) => item.gameId === gameId)) return
+    saveLaunches(launches.filter((item) => item.gameId !== gameId))
+}
+
+// Folder watches miss an emulator, which lives outside the ROM folder.
+// The pid is only treated as this game while its executable still matches.
+async function collectLaunches(running: Set<string>, now: number) {
+    const launches = loadLaunches()
+    if (launches.length === 0) return
+    let alive: number[]
+    try {
+        alive = await invoke<number[]>('running_pids', {
+            watched: launches.map((item) => ({ pid: item.pid, exe: item.exe })),
+        })
+    } catch {
+        return
+    }
+    if (!Array.isArray(alive)) return
+    const aliveIds = new Set(
+        alive.filter((pid) => typeof pid === 'number' && Number.isInteger(pid)),
+    )
+    const next = launches.filter((item) => aliveIds.has(item.pid))
+    if (next.length !== launches.length) saveLaunches(next)
+    for (const item of next) {
+        if ((closedUntil.get(item.gameId) ?? 0) > now) continue
+        running.add(item.gameId)
+    }
+}
+
+function errorText(error: unknown): string {
+    if (typeof error === 'string') return error
+    if (error instanceof Error) return error.message
+    return ''
 }

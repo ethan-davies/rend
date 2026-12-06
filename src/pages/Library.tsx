@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import AddGameDialog from '../components/AddGameDialog'
 import GameCard from '../components/UI/GameCard'
 import Icon from '../components/UI/Icon'
 import { Input } from '../components/UI/Input'
@@ -44,6 +45,7 @@ import {
     createCollection,
     deleteCollection,
     displayTitle,
+    removeCustomGame,
     formatLastPlayed,
     formatPlaytime,
     gameRoute,
@@ -76,6 +78,7 @@ import {
     MAX_QUICK_LAUNCH,
     type ArtSlot,
     type Collection,
+    type CustomGame,
     type Game,
     type SteamGame,
     type SteamLibraryEntry,
@@ -172,6 +175,10 @@ export default function Library() {
     const [filter, setFilter] = useState<InstallFilter>(readFilter)
     const [heroBroken, setHeroBroken] = useState(false)
     const [actionError, setActionError] = useState('')
+    const [libraryVersion, setLibraryVersion] = useState(0)
+    const [editorOpen, setEditorOpen] = useState(false)
+    const [editorGame, setEditorGame] = useState<CustomGame | null>(null)
+    const [removeTarget, setRemoveTarget] = useState<CustomGame | null>(null)
     const [igdbConnected, setIgdbConnected] = useState(false)
     const [now, setNow] = useState(() => Date.now())
     const play = useSyncExternalStore(subscribePlay, getPlaySnapshot)
@@ -214,7 +221,7 @@ export default function Library() {
         return () => {
             cancelled = true
         }
-    }, [steamLoadKey])
+    }, [steamLoadKey, libraryVersion])
 
     useEffect(() => {
         if (loading) return
@@ -471,6 +478,16 @@ export default function Library() {
                     [item.game.id]: url,
                 }))
             }}
+            onEdit={() => {
+                if (item.game.launcher !== 'custom') return
+                setEditorGame(item.game)
+                setEditorOpen(true)
+            }}
+            onRemove={() => {
+                if (item.game.launcher !== 'custom') return
+                setRemoveTarget(item.game)
+            }}
+            onPlayError={setActionError}
         />
     )
 
@@ -522,7 +539,10 @@ export default function Library() {
                                         const action = running
                                             ? closeGame(featured)
                                             : playGame(featured)
-                                        void action.catch(() => {})
+                                        setActionError('')
+                                        void action.catch((caught) => {
+                                            setActionError(playError(caught))
+                                        })
                                     }}
                                 >
                                     {running ? (
@@ -612,6 +632,12 @@ export default function Library() {
                         ))}
                     </div>
                     {viewToggle}
+                    <AddGameButton
+                        onClick={() => {
+                            setEditorGame(null)
+                            setEditorOpen(true)
+                        }}
+                    />
                 </div>
                 <Input
                     icon="search"
@@ -804,9 +830,27 @@ export default function Library() {
             ) : null}
 
             {!loading && cards.length === 0 ? (
-                <p className="mt-6 px-6 text-sm text-rend-tertiary">
-                    {emptyCopy(filter, query, games.length, steam.hasApiKey)}
-                </p>
+                <div className="mt-6 px-6">
+                    <p className="text-sm text-rend-tertiary">
+                        {emptyCopy(
+                            filter,
+                            query,
+                            games.length,
+                            steam.hasApiKey,
+                        )}
+                    </p>
+                    {!query.trim() &&
+                    filter !== 'not-installed' &&
+                    games.length === 0 ? (
+                        <AddGameButton
+                            className="mt-4"
+                            onClick={() => {
+                                setEditorGame(null)
+                                setEditorOpen(true)
+                            }}
+                        />
+                    ) : null}
+                </div>
             ) : null}
 
             {cards.length > 0 ? (
@@ -817,6 +861,61 @@ export default function Library() {
                 />
             ) : null}
 
+            <AddGameDialog
+                open={editorOpen}
+                game={editorGame}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setEditorOpen(false)
+                        setEditorGame(null)
+                    }
+                }}
+                onSaved={(saved) => {
+                    setDisplayTitle(
+                        saved.id,
+                        saved.title,
+                        editorGame?.title ?? saved.title,
+                    )
+                    setLibraryVersion((version) => version + 1)
+                }}
+            />
+            <AlertDialog
+                open={removeTarget !== null}
+                onOpenChange={(open) => {
+                    if (!open) setRemoveTarget(null)
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Remove game</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Remove {removeTarget?.title ?? 'this game'} from
+                            your library? This does not delete the file.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => {
+                                if (!removeTarget) return
+                                const id = removeTarget.id
+                                setRemoveTarget(null)
+                                void removeCustomGame(id)
+                                    .then(() => {
+                                        setLibraryVersion(
+                                            (version) => version + 1,
+                                        )
+                                    })
+                                    .catch((caught) => {
+                                        setActionError(playError(caught))
+                                    })
+                            }}
+                        >
+                            Remove
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
             <CollectionNameDialog
                 dialog={nameDialog}
                 onOpenChange={(open) => {
@@ -1012,6 +1111,9 @@ function LibraryCard({
     onCreateCollection,
     onRename,
     onArtOverride,
+    onEdit,
+    onRemove,
+    onPlayError,
 }: {
     item: RowCard
     layout: LibraryView
@@ -1027,6 +1129,9 @@ function LibraryCard({
     onCreateCollection: () => void
     onRename: (title: string) => void
     onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
+    onEdit: () => void
+    onRemove: () => void
+    onPlayError: (message: string) => void
 }) {
     const [banner, setBanner] = useState(FALLBACK_BANNER)
 
@@ -1071,8 +1176,17 @@ function LibraryCard({
             onCreateCollection={onCreateCollection}
             onRename={onRename}
             onArtOverride={onArtOverride}
+            onEdit={onEdit}
+            onRemove={onRemove}
+            onPlayError={onPlayError}
         />
     )
+}
+
+function playError(caught: unknown): string {
+    if (typeof caught === 'string' && caught) return caught
+    if (caught instanceof Error && caught.message) return caught.message
+    return 'Could not start the game.'
 }
 
 function VirtualGameList({
@@ -1310,6 +1424,29 @@ function CollectionNameDialog({
                 </form>
             </DialogContent>
         </Dialog>
+    )
+}
+
+function AddGameButton({
+    className,
+    onClick,
+}: {
+    className?: string
+    onClick: () => void
+}) {
+    return (
+        <div
+            className={`flex rounded-md bg-rend-secondary p-1 ${className ?? ''}`}
+        >
+            <button
+                type="button"
+                aria-label="Add game"
+                onClick={onClick}
+                className="rounded p-1.5 opacity-60 hover:opacity-100"
+            >
+                <Icon icon="plus" size={16} />
+            </button>
+        </div>
     )
 }
 
