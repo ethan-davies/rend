@@ -1,14 +1,19 @@
 import {
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
     useSyncExternalStore,
+    type ReactNode,
 } from 'react'
+import { Link } from 'react-router-dom'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import GameCard from '../components/UI/GameCard'
 import Icon from '../components/UI/Icon'
 import { Input } from '../components/UI/Input'
 import { Skeleton } from '../components/UI/Skeleton'
+import Button from '../components/UI/Button'
 import {
     FALLBACK_BANNER,
     displayTitle,
@@ -16,24 +21,58 @@ import {
     formatPlaytime,
     getCachedBanner,
     getGames,
+    getLibrary,
     getPlaySnapshot,
+    getSteamArt,
+    getSteamSnapshot,
+    install,
     loadPrefs,
     closeGame,
+    onInstallProgress,
+    onSteamRescan,
+    openSteamPage,
     playGame,
+    refreshInstallProgress,
     setArtOverride,
     setDisplayTitle,
     setTrackedGames,
     subscribePlay,
+    subscribeSteam,
     toggleFavourite,
     type ArtSlot,
     type Game,
+    type SteamGame,
+    type SteamLibraryEntry,
 } from '../lib/games'
 
 const FAVOURITES_OPEN_KEY = 'rend.library.favouritesOpen'
 const VIEW_KEY = 'rend.library.view'
+const FILTER_KEY = 'rend.library.installFilter'
 const SKELETON_COUNT = 6
 
 type LibraryView = 'grid' | 'list'
+type InstallFilter = 'all' | 'installed' | 'not-installed'
+type CardMode = 'play' | 'install' | 'installing'
+
+type RowCard = {
+    key: string
+    game: Game
+    title: string
+    bannerMode: 'cache' | 'cdn'
+    mode: CardMode
+    progress: number
+    showMenu: boolean
+    favourite: boolean
+    lastPlayed: string
+    playtime: string
+    playing: boolean
+}
+
+const FILTERS: { id: InstallFilter; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'installed', label: 'Installed' },
+    { id: 'not-installed', label: 'Not installed' },
+]
 
 function readView(): LibraryView {
     try {
@@ -51,6 +90,22 @@ function readFavouritesOpen(): boolean {
     }
 }
 
+function readFilter(): InstallFilter {
+    try {
+        const stored = localStorage.getItem(FILTER_KEY)
+        if (
+            stored === 'all' ||
+            stored === 'installed' ||
+            stored === 'not-installed'
+        ) {
+            return stored
+        }
+        return 'installed'
+    } catch {
+        return 'installed'
+    }
+}
+
 function matchesQuery(
     prefs: ReturnType<typeof loadPrefs>,
     game: Game,
@@ -64,49 +119,81 @@ function matchesQuery(
 
 export default function Library() {
     const [games, setGames] = useState<Game[]>([])
+    const [entries, setEntries] = useState<SteamLibraryEntry[]>([])
     const [banners, setBanners] = useState<Record<string, string>>({})
     const [prefs, setPrefs] = useState(loadPrefs)
     const [loading, setLoading] = useState(true)
     const [query, setQuery] = useState('')
     const [favouritesOpen, setFavouritesOpen] = useState(readFavouritesOpen)
     const [view, setView] = useState<LibraryView>(readView)
+    const [filter, setFilter] = useState<InstallFilter>(readFilter)
     const [heroBroken, setHeroBroken] = useState(false)
+    const [actionError, setActionError] = useState('')
     const [now, setNow] = useState(() => Date.now())
     const play = useSyncExternalStore(subscribePlay, getPlaySnapshot)
-    const bannerLocks = useRef(new Set<string>())
+    const steam = useSyncExternalStore(subscribeSteam, getSteamSnapshot)
+
+    const steamLoadKey = [
+        steam.hideNonGames,
+        steam.hasApiKey,
+        steam.account?.steamId ?? '',
+        steam.connection.status,
+        steam.connection.status === 'error' ? steam.connection.reason : '',
+    ].join(':')
 
     useEffect(() => {
         let cancelled = false
-        getGames()
-            .then((list) => {
+        void Promise.all([getGames(), getLibrary()])
+            .then(([list, steamList]) => {
                 if (cancelled) return
                 setGames(list)
-                setLoading(false)
-                void Promise.all(
-                    list.map(async (game) => {
-                        const src = await getCachedBanner(game)
-                        if (cancelled || src === FALLBACK_BANNER) return
-                        setBanners((current) => {
-                            if (bannerLocks.current.has(game.id)) return current
-                            return current[game.id] === src
-                                ? current
-                                : { ...current, [game.id]: src }
-                        })
-                    }),
-                )
+                setEntries(steamList)
             })
-            .catch(() => {
+            .catch(() => {})
+            .finally(() => {
                 if (!cancelled) setLoading(false)
             })
         return () => {
             cancelled = true
         }
-    }, [])
+    }, [steamLoadKey])
 
     useEffect(() => {
         if (loading) return
         setTrackedGames(games)
     }, [games, loading])
+
+    useEffect(() => {
+        return onInstallProgress((appId, state) => {
+            setEntries((current) =>
+                current.map((entry) =>
+                    entry.appId === appId
+                        ? { ...entry, install: state }
+                        : entry,
+                ),
+            )
+            if (state.state !== 'installed') return
+            void getGames().then(setGames)
+        })
+    }, [])
+
+    useEffect(() => {
+        return onSteamRescan(() => {
+            void getGames().then(setGames)
+            void refreshInstallProgress().then(setEntries)
+        })
+    }, [])
+
+    const installing = entries.some(
+        (entry) => entry.install.state === 'installing',
+    )
+    useEffect(() => {
+        if (!installing) return
+        const id = window.setInterval(() => {
+            void refreshInstallProgress().then(setEntries)
+        }, 2_000)
+        return () => window.clearInterval(id)
+    }, [installing])
 
     useEffect(() => {
         const id = setInterval(() => setNow(Date.now()), 30_000)
@@ -117,13 +204,68 @@ export default function Library() {
         () => new Set(prefs.favourites),
         [prefs.favourites],
     )
-
-    const visible = useMemo(
-        () => games.filter((game) => matchesQuery(prefs, game, query)),
-        [games, prefs, query],
+    const entryByApp = useMemo(
+        () => new Map(entries.map((entry) => [entry.appId, entry])),
+        [entries],
     )
 
+    const cards = useMemo(() => {
+        const seen = new Set<number>()
+        const list: RowCard[] = []
+        const pushGame = (game: Game, showMenu: boolean) => {
+            const entry =
+                game.launcher === 'steam'
+                    ? entryByApp.get(game.appId)
+                    : undefined
+            if (game.launcher === 'steam') seen.add(game.appId)
+            const mode: CardMode =
+                entry?.install.state === 'installing'
+                    ? 'installing'
+                    : entry?.install.state === 'not-installed'
+                      ? 'install'
+                      : 'play'
+            if (filter === 'installed' && mode !== 'play') return
+            if (filter === 'not-installed' && mode === 'play') return
+            if (!matchesQuery(prefs, game, query)) return
+            list.push(
+                toCard(
+                    game,
+                    entry,
+                    mode,
+                    showMenu && mode === 'play',
+                    prefs,
+                    favouriteIds,
+                    play,
+                    now,
+                ),
+            )
+        }
+
+        for (const game of games) {
+            if (filter === 'not-installed' && game.launcher !== 'steam')
+                continue
+            pushGame(game, true)
+        }
+        for (const entry of entries) {
+            if (seen.has(entry.appId)) continue
+            pushGame(gameFromEntry(entry), false)
+        }
+        list.sort((a, b) => a.title.localeCompare(b.title))
+        return list
+    }, [
+        games,
+        entries,
+        entryByApp,
+        filter,
+        prefs,
+        query,
+        favouriteIds,
+        play,
+        now,
+    ])
+
     const favouriteGames = useMemo(() => {
+        if (filter === 'not-installed') return []
         const byId = new Map(games.map((game) => [game.id, game]))
         const list: Game[] = []
         for (const id of prefs.favourites) {
@@ -131,7 +273,7 @@ export default function Library() {
             if (game && matchesQuery(prefs, game, query)) list.push(game)
         }
         return list
-    }, [games, prefs, query])
+    }, [games, prefs, query, filter])
 
     const featured = useMemo(() => {
         let best: Game | null = null
@@ -146,6 +288,27 @@ export default function Library() {
     }, [games, play.stats])
 
     const featuredStat = featured ? play.stats[featured.id] : undefined
+    const featuredEntry =
+        featured?.launcher === 'steam'
+            ? entryByApp.get(featured.appId)
+            : undefined
+
+    useEffect(() => {
+        if (!featured) return
+        let cancelled = false
+        void getCachedBanner(featured).then((src) => {
+            if (cancelled || src === FALLBACK_BANNER) return
+            setBanners((current) =>
+                current[featured.id] === src
+                    ? current
+                    : { ...current, [featured.id]: src },
+            )
+        })
+        return () => {
+            cancelled = true
+        }
+    }, [featured])
+
     const banner = featured
         ? (banners[featured.id] ?? FALLBACK_BANNER)
         : FALLBACK_BANNER
@@ -157,52 +320,6 @@ export default function Library() {
         setHeroBroken(false)
     }, [banner, featured?.id])
 
-    const cards = (list: Game[]) =>
-        list.map((game) => (
-            <GameCard
-                key={game.id}
-                game={game}
-                banner={banners[game.id] ?? FALLBACK_BANNER}
-                title={displayTitle(prefs, game)}
-                playing={play.runningIds.includes(game.id)}
-                layout={view}
-                lastPlayed={
-                    play.stats[game.id]
-                        ? formatLastPlayed(
-                              play.stats[game.id].lastPlayed,
-                              play.runningIds.includes(game.id),
-                              now,
-                          )
-                        : 'Never'
-                }
-                playtime={formatPlaytime(play.stats[game.id]?.seconds ?? 0)}
-                favourite={favouriteIds.has(game.id)}
-                onToggleFavourite={() =>
-                    setPrefs((current) => toggleFavourite(current, game.id))
-                }
-                onRename={(title) =>
-                    setPrefs((current) =>
-                        setDisplayTitle(current, game.id, title, game.title),
-                    )
-                }
-                onArtOverride={(
-                    slot: ArtSlot,
-                    filename: string,
-                    url: string,
-                ) => {
-                    setPrefs((current) =>
-                        setArtOverride(current, game.id, slot, filename),
-                    )
-                    if (slot !== 'banner') return
-                    bannerLocks.current.add(game.id)
-                    setBanners((current) => ({
-                        ...current,
-                        [game.id]: url,
-                    }))
-                }}
-            />
-        ))
-
     const chooseView = (next: LibraryView) => {
         setView(next)
         try {
@@ -211,6 +328,58 @@ export default function Library() {
             // The choice still applies until the page is closed.
         }
     }
+
+    const chooseFilter = (next: InstallFilter) => {
+        setFilter(next)
+        try {
+            localStorage.setItem(FILTER_KEY, next)
+        } catch {
+            // The choice still applies until the page is closed.
+        }
+    }
+
+    const renderCard = (item: RowCard) => (
+        <LibraryCard
+            key={item.key}
+            item={item}
+            layout={view}
+            installDisabled={!steam.steamFound}
+            onInstall={() => {
+                if (item.game.launcher !== 'steam') return
+                setActionError('')
+                void install(item.game.appId).catch((error: unknown) => {
+                    setActionError(
+                        error instanceof Error
+                            ? error.message
+                            : 'Could not start the install.',
+                    )
+                })
+            }}
+            onToggleFavourite={() =>
+                setPrefs((current) => toggleFavourite(current, item.game.id))
+            }
+            onRename={(title) =>
+                setPrefs((current) =>
+                    setDisplayTitle(
+                        current,
+                        item.game.id,
+                        title,
+                        item.game.title,
+                    ),
+                )
+            }
+            onArtOverride={(slot: ArtSlot, filename: string, url: string) => {
+                setPrefs((current) =>
+                    setArtOverride(current, item.game.id, slot, filename),
+                )
+                if (slot !== 'banner') return
+                setBanners((current) => ({
+                    ...current,
+                    [item.game.id]: url,
+                }))
+            }}
+        />
+    )
 
     const viewToggle = (
         <div className="flex rounded-md bg-rend-secondary p-1">
@@ -302,7 +471,14 @@ export default function Library() {
                                         Playtime
                                     </h3>
                                     <span className="font-semibold text-rend-primary">
-                                        {formatPlaytime(featuredStat.seconds)}
+                                        {featuredEntry?.owned
+                                            ? formatPlaytime(
+                                                  featuredEntry.playtimeMinutes *
+                                                      60,
+                                              )
+                                            : formatPlaytime(
+                                                  featuredStat.seconds,
+                                              )}
                                     </span>
                                 </div>
                             </div>
@@ -311,70 +487,111 @@ export default function Library() {
                 </div>
             )}
 
-            {favouriteGames.length > 0 ? (
-                <section className="mt-4 px-6">
-                    <div className="flex items-center justify-between gap-4">
-                        <button
-                            type="button"
-                            className="flex items-center gap-2 border-0 bg-transparent p-0 text-xl font-medium text-rend-primary"
-                            aria-expanded={favouritesOpen}
-                            onClick={() => {
-                                setFavouritesOpen((open) => {
-                                    const next = !open
-                                    try {
-                                        localStorage.setItem(
-                                            FAVOURITES_OPEN_KEY,
-                                            next ? '1' : '0',
-                                        )
-                                    } catch {
-                                        // The section still toggles for this visit.
-                                    }
-                                    return next
-                                })
-                            }}
-                        >
-                            <Icon
-                                icon="chevron"
-                                size={16}
-                                aria-hidden
-                                className={
-                                    favouritesOpen
-                                        ? 'transition-transform'
-                                        : '-rotate-90 transition-transform'
-                                }
-                            />
-                            Favourites
-                        </button>
-                        {viewToggle}
+            <div className="mt-4 flex w-full flex-wrap items-center justify-between gap-3 px-6">
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex rounded-md bg-rend-secondary p-1">
+                        {FILTERS.map((item) => (
+                            <button
+                                key={item.id}
+                                type="button"
+                                aria-pressed={filter === item.id}
+                                onClick={() => chooseFilter(item.id)}
+                                className={`rounded px-2.5 py-1 text-xs font-semibold ${
+                                    filter === item.id
+                                        ? 'bg-rend-background text-rend-primary'
+                                        : 'text-rend-tertiary hover:text-rend-primary'
+                                }`}
+                            >
+                                {item.label}
+                            </button>
+                        ))}
                     </div>
+                    {viewToggle}
+                </div>
+                <Input
+                    icon="search"
+                    className="max-w-56"
+                    placeholder="Search"
+                    aria-label="Search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                />
+            </div>
+
+            {favouriteGames.length > 0 ? (
+                <section className="mt-8 px-6">
+                    <button
+                        type="button"
+                        className="flex items-center gap-2 border-0 bg-transparent p-0 text-xl font-medium text-rend-primary"
+                        aria-expanded={favouritesOpen}
+                        onClick={() => {
+                            setFavouritesOpen((open) => {
+                                const next = !open
+                                try {
+                                    localStorage.setItem(
+                                        FAVOURITES_OPEN_KEY,
+                                        next ? '1' : '0',
+                                    )
+                                } catch {
+                                    // The section still toggles for this visit.
+                                }
+                                return next
+                            })
+                        }}
+                    >
+                        <Icon
+                            icon="chevron"
+                            size={16}
+                            aria-hidden
+                            className={
+                                favouritesOpen
+                                    ? 'transition-transform'
+                                    : '-rotate-90 transition-transform'
+                            }
+                        />
+                        Favourites
+                    </button>
                     {favouritesOpen ? (
                         <div
                             className={`mt-6 ${view === 'grid' ? 'grid grid-cols-3 gap-6' : 'flex flex-col gap-2'}`}
                         >
-                            {cards(favouriteGames)}
+                            {favouriteGames.map((game) =>
+                                renderCard(
+                                    toCard(
+                                        game,
+                                        game.launcher === 'steam'
+                                            ? entryByApp.get(game.appId)
+                                            : undefined,
+                                        'play',
+                                        true,
+                                        prefs,
+                                        favouriteIds,
+                                        play,
+                                        now,
+                                    ),
+                                ),
+                            )}
                         </div>
                     ) : null}
                 </section>
             ) : null}
 
-            <div
-                className={`${favouriteGames.length > 0 ? 'mt-8' : 'mt-4'} flex w-full items-center justify-between px-6`}
-            >
+            <div className="mt-8 px-6">
                 <h1 className="text-xl font-medium text-rend-primary">
                     Your Library
                 </h1>
-                <div className="flex items-center gap-3">
-                    {favouriteGames.length === 0 ? viewToggle : null}
-                    <Input
-                        icon="search"
-                        className="max-w-56"
-                        placeholder="Search"
-                        aria-label="Search"
-                        value={query}
-                        onChange={(event) => setQuery(event.target.value)}
-                    />
-                </div>
             </div>
+
+            <SteamNotice
+                onRetry={() => {
+                    void getLibrary({ refresh: true }).then(setEntries)
+                }}
+            />
+            {actionError ? (
+                <p className="mt-4 px-6 text-sm text-rend-primary">
+                    {actionError}
+                </p>
+            ) : null}
 
             {loading ? (
                 <>
@@ -385,23 +602,295 @@ export default function Library() {
                 </>
             ) : null}
 
-            {!loading && visible.length === 0 ? (
+            {!loading && cards.length === 0 ? (
                 <p className="mt-6 px-6 text-sm text-rend-tertiary">
-                    {games.length === 0
-                        ? 'No games installed.'
-                        : 'No games match your search.'}
+                    {emptyCopy(filter, query, games.length, steam.hasApiKey)}
                 </p>
             ) : null}
 
-            {visible.length > 0 ? (
-                <div
-                    className={`mt-6 px-6 pb-6 ${view === 'grid' ? 'grid grid-cols-3 gap-6' : 'flex flex-col gap-2'}`}
-                >
-                    {cards(visible)}
-                </div>
+            {cards.length > 0 ? (
+                <VirtualGameList
+                    items={cards}
+                    view={view}
+                    renderItem={renderCard}
+                />
             ) : null}
         </div>
     )
+}
+
+function emptyCopy(
+    filter: InstallFilter,
+    query: string,
+    installedCount: number,
+    hasApiKey: boolean,
+): ReactNode {
+    if (query.trim()) return 'No games match your search.'
+    if (filter === 'not-installed') {
+        if (!hasApiKey) {
+            return (
+                <>
+                    Add a Steam API key in{' '}
+                    <Link
+                        to="/settings"
+                        className="text-rend-primary underline"
+                    >
+                        Settings
+                    </Link>{' '}
+                    to see games you own but have not installed.
+                </>
+            )
+        }
+        return 'No Steam games left to install.'
+    }
+    if (installedCount === 0) return 'No games installed.'
+    return 'No games match your search.'
+}
+
+function SteamNotice({ onRetry }: { onRetry: () => void }) {
+    const steam = useSyncExternalStore(subscribeSteam, getSteamSnapshot)
+    if (steam.offline) {
+        return (
+            <p className="mt-4 px-6 text-sm text-rend-tertiary">
+                Offline. Showing saved Steam games.
+            </p>
+        )
+    }
+    if (steam.connection.status !== 'error') return null
+    if (steam.connection.reason === 'private-profile') {
+        return (
+            <div className="mx-6 mt-4 flex flex-wrap items-center gap-3 rounded-md bg-rend-secondary px-4 py-3">
+                <p className="text-sm text-rend-primary">
+                    Set Game details to Public in your Steam privacy settings.
+                </p>
+                <Button
+                    variant="secondary"
+                    onClick={() => openSteamPage('privacy')}
+                >
+                    Open settings
+                </Button>
+                <Button variant="primary" onClick={onRetry}>
+                    Retry
+                </Button>
+            </div>
+        )
+    }
+    if (steam.connection.reason === 'network') {
+        return (
+            <div className="mx-6 mt-4 flex flex-wrap items-center gap-3">
+                <p className="text-sm text-rend-tertiary">
+                    Couldn't reach Steam. Installed games are still shown.
+                </p>
+                <Button variant="secondary" onClick={onRetry}>
+                    Retry
+                </Button>
+            </div>
+        )
+    }
+    if (steam.connection.reason === 'bad-key') {
+        return (
+            <p className="mt-4 px-6 text-sm text-rend-tertiary">
+                Steam rejected that key, so games you own are not listed. Update
+                it in{' '}
+                <Link to="/settings" className="text-rend-primary underline">
+                    Settings
+                </Link>
+                .
+            </p>
+        )
+    }
+    return null
+}
+
+function gameFromEntry(entry: SteamLibraryEntry): SteamGame {
+    if (entry.install.state === 'installed') return entry.install.game
+    return {
+        id: `steam:${entry.appId}`,
+        title: entry.title,
+        launcher: 'steam',
+        appId: entry.appId,
+    }
+}
+
+function toCard(
+    game: Game,
+    entry: SteamLibraryEntry | undefined,
+    mode: CardMode,
+    showMenu: boolean,
+    prefs: ReturnType<typeof loadPrefs>,
+    favouriteIds: Set<string>,
+    play: ReturnType<typeof getPlaySnapshot>,
+    now: number,
+): RowCard {
+    const stat = play.stats[game.id]
+    const playing = play.runningIds.includes(game.id)
+    return {
+        key: game.id,
+        game,
+        title: displayTitle(prefs, game),
+        bannerMode: mode === 'play' ? 'cache' : 'cdn',
+        mode,
+        progress:
+            entry?.install.state === 'installing' ? entry.install.progress : 0,
+        showMenu,
+        favourite: favouriteIds.has(game.id),
+        lastPlayed:
+            mode === 'installing'
+                ? 'Installing'
+                : mode === 'install'
+                  ? 'Not installed'
+                  : stat
+                    ? formatLastPlayed(stat.lastPlayed, playing, now)
+                    : 'Never',
+        playtime:
+            game.launcher === 'steam' && entry?.owned
+                ? formatPlaytime(entry.playtimeMinutes * 60)
+                : formatPlaytime(stat?.seconds ?? 0),
+        playing,
+    }
+}
+
+function LibraryCard({
+    item,
+    layout,
+    installDisabled,
+    onInstall,
+    onToggleFavourite,
+    onRename,
+    onArtOverride,
+}: {
+    item: RowCard
+    layout: LibraryView
+    installDisabled: boolean
+    onInstall: () => void
+    onToggleFavourite: () => void
+    onRename: (title: string) => void
+    onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
+}) {
+    const [banner, setBanner] = useState(FALLBACK_BANNER)
+
+    useEffect(() => {
+        let cancelled = false
+        if (item.bannerMode === 'cdn' && item.game.launcher === 'steam') {
+            setBanner(getSteamArt(item.game.appId).header ?? FALLBACK_BANNER)
+            return () => {
+                cancelled = true
+            }
+        }
+        void getCachedBanner(item.game).then((src) => {
+            if (!cancelled) setBanner(src)
+        })
+        return () => {
+            cancelled = true
+        }
+    }, [item.bannerMode, item.game])
+
+    return (
+        <GameCard
+            game={item.game}
+            banner={banner}
+            title={item.title}
+            playing={item.playing}
+            layout={layout}
+            lastPlayed={item.lastPlayed}
+            playtime={item.playtime}
+            favourite={item.favourite}
+            mode={item.mode}
+            progress={item.progress}
+            showMenu={item.showMenu}
+            installDisabled={installDisabled}
+            onInstall={onInstall}
+            onToggleFavourite={onToggleFavourite}
+            onRename={onRename}
+            onArtOverride={onArtOverride}
+        />
+    )
+}
+
+function VirtualGameList({
+    items,
+    view,
+    renderItem,
+}: {
+    items: RowCard[]
+    view: LibraryView
+    renderItem: (item: RowCard) => ReactNode
+}) {
+    const anchorRef = useRef<HTMLDivElement>(null)
+    const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null)
+    const [scrollMargin, setScrollMargin] = useState(0)
+    const columns = view === 'grid' ? 3 : 1
+    const rowCount = Math.ceil(items.length / columns)
+
+    useLayoutEffect(() => {
+        setScrollEl(findScrollParent(anchorRef.current))
+    }, [])
+
+    useLayoutEffect(() => {
+        const node = anchorRef.current
+        if (!node || !scrollEl) return
+        const measure = () => {
+            setScrollMargin(
+                node.getBoundingClientRect().top -
+                    scrollEl.getBoundingClientRect().top +
+                    scrollEl.scrollTop,
+            )
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        const root = scrollEl.firstElementChild
+        if (root) observer.observe(root)
+        return () => observer.disconnect()
+    }, [scrollEl, items.length, view])
+
+    const virtualizer = useVirtualizer({
+        count: rowCount,
+        getScrollElement: () => scrollEl,
+        estimateSize: () => (view === 'grid' ? 260 : 92),
+        overscan: 4,
+        scrollMargin,
+    })
+
+    return (
+        <div ref={anchorRef} className="mt-6 px-6 pb-6">
+            <div
+                className="relative w-full"
+                style={{ height: virtualizer.getTotalSize() }}
+            >
+                {virtualizer.getVirtualItems().map((virtualRow) => {
+                    const start = virtualRow.index * columns
+                    const rowItems = items.slice(start, start + columns)
+                    return (
+                        <div
+                            key={virtualRow.key}
+                            data-index={virtualRow.index}
+                            ref={virtualizer.measureElement}
+                            className={
+                                view === 'grid'
+                                    ? 'absolute top-0 left-0 grid w-full grid-cols-3 gap-6 pb-6'
+                                    : 'absolute top-0 left-0 flex w-full flex-col gap-2 pb-2'
+                            }
+                            style={{
+                                transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+                            }}
+                        >
+                            {rowItems.map((item) => renderItem(item))}
+                        </div>
+                    )
+                })}
+            </div>
+        </div>
+    )
+}
+
+function findScrollParent(node: HTMLElement | null): HTMLElement | null {
+    let current = node?.parentElement ?? null
+    while (current) {
+        const overflow = getComputedStyle(current).overflowY
+        if (overflow === 'auto' || overflow === 'scroll') return current
+        current = current.parentElement
+    }
+    return null
 }
 
 function HeroSkeleton() {

@@ -172,7 +172,7 @@ export default function Statistics() {
                 </p>
             ) : (
                 <>
-                    <section className="mt-6 rounded-lg bg-rend-secondary p-5">
+                    <section className="mt-6 rounded-lg bg-rend-card p-5">
                         <h2 className="text-sm font-semibold text-rend-tertiary">
                             Playtime
                         </h2>
@@ -258,7 +258,7 @@ export default function Statistics() {
                     </section>
 
                     <div className="mt-4 grid items-start gap-4 lg:grid-cols-5">
-                        <section className="min-w-0 rounded-lg bg-rend-secondary p-5 lg:col-span-3">
+                        <section className="min-w-0 rounded-lg bg-rend-card p-5 lg:col-span-3">
                             <h2 className="text-sm font-semibold text-rend-tertiary">
                                 Most played
                             </h2>
@@ -353,7 +353,7 @@ export default function Statistics() {
                             )}
                         </section>
 
-                        <section className="min-w-0 rounded-lg bg-rend-secondary p-5 lg:col-span-2">
+                        <section className="min-w-0 rounded-lg bg-rend-card p-5 lg:col-span-2">
                             <h2 className="text-sm font-semibold text-rend-tertiary">
                                 Recently played
                             </h2>
@@ -396,7 +396,7 @@ export default function Statistics() {
                         </section>
                     </div>
 
-                    <section className="mt-4 rounded-lg bg-rend-secondary p-5">
+                    <section className="mt-4 rounded-lg bg-rend-card p-5">
                         <h2 className="text-sm font-semibold text-rend-tertiary">
                             Launchers
                         </h2>

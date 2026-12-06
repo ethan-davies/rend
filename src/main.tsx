@@ -6,6 +6,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 
 import Library from './pages/Library'
+import Settings from './pages/Settings'
 import Statistics from './pages/Statistics'
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
@@ -15,6 +16,7 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
                 <Routes>
                     <Route path="/" element={<Library />} />
                     <Route path="/statistics" element={<Statistics />} />
+                    <Route path="/settings" element={<Settings />} />
                     <Route
                         path="/achievements"
                         element={<Navigate to="/statistics" replace />}

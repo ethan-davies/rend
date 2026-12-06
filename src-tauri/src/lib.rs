@@ -5,6 +5,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::Manager;
 
 mod appinfo;
+mod steam_cmd;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -24,6 +25,13 @@ pub fn run() {
             art_path,
             write_art,
             http_get,
+            steam_cmd::steam_set_key,
+            steam_cmd::steam_has_key,
+            steam_cmd::steam_clear_key,
+            steam_cmd::steam_active_user,
+            steam_cmd::steam_web_get,
+            steam_cmd::steam_data_read,
+            steam_cmd::steam_data_write,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -85,10 +93,15 @@ fn host_home() -> Result<String, String> {
 
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    if !(url.starts_with("steam://") || url.starts_with("com.epicgames.launcher://")) {
-        return Err("unsupported url".into());
+    if url.starts_with("steam://") || url.starts_with("com.epicgames.launcher://") {
+        return open_with_shell(&url);
     }
-    open_with_shell(&url)
+    if url == "https://steamcommunity.com/dev/apikey"
+        || url == "https://steamcommunity.com/my/edit/settings"
+    {
+        return open_with_shell(&url);
+    }
+    Err("unsupported url".into())
 }
 
 #[tauri::command]

@@ -5,9 +5,9 @@ import os from './os'
 import path from './path'
 import type { SteamGame } from './types'
 import { exists, isWindows } from './util'
-import { parseVdf } from './vdf'
+import { parseVdf, type VdfValue } from './vdf'
 
-async function findSteamRoot(): Promise<string | null> {
+export async function findSteamRoot(): Promise<string | null> {
     const candidates: string[] = []
 
     if (isWindows) {
@@ -53,7 +53,20 @@ const IGNORED = [
     /^Steam Linux Runtime/i,
 ]
 
-export async function getSteamGames(): Promise<SteamGame[]> {
+export function isIgnoredSteamTitle(name: string): boolean {
+    return IGNORED.some((re) => re.test(name))
+}
+
+export interface SteamAppManifest {
+    appId: number
+    title: string
+    installPath?: string
+    fullyInstalled: boolean
+    bytesDownloaded: number
+    bytesToDownload: number
+}
+
+export async function steamLibraryFolders(): Promise<string[]> {
     const root = await findSteamRoot()
     if (!root) return []
 
@@ -85,10 +98,41 @@ export async function getSteamGames(): Promise<SteamGame[]> {
     } catch {
         // only the default library then
     }
+    return [...libraries.values()]
+}
 
-    const games: SteamGame[] = []
-    const seen = new Set<number>()
-    for (const lib of libraries.values()) {
+export async function findSteamManifest(
+    appId: number,
+): Promise<SteamAppManifest | null> {
+    if (!Number.isInteger(appId) || appId <= 0) return null
+    const folders = await steamLibraryFolders()
+    const fileName = `appmanifest_${appId}.acf`
+    let found: SteamAppManifest | null = null
+    for (const folder of folders) {
+        const steamapps = path.join(folder, 'steamapps')
+        const file = path.join(steamapps, fileName)
+        if (!(await exists(file))) continue
+        try {
+            const manifest = readManifest(
+                await fs.readFile(file, 'utf8'),
+                steamapps,
+            )
+            if (!manifest) continue
+            if (!found || (!found.fullyInstalled && manifest.fullyInstalled)) {
+                found = manifest
+            }
+        } catch {
+            // The file can appear mid-write. The next poll reads it again.
+        }
+    }
+    return found
+}
+
+export async function listSteamManifests(): Promise<SteamAppManifest[]> {
+    const libraries = await steamLibraryFolders()
+    const byId = new Map<number, SteamAppManifest>()
+
+    for (const lib of libraries) {
         const steamapps = path.join(lib, 'steamapps')
         let files: string[]
         try {
@@ -105,48 +149,81 @@ export async function getSteamGames(): Promise<SteamGame[]> {
                     path.join(steamapps, file),
                     'utf8',
                 )
-                const state = parseVdf(raw).AppState
-                if (!state || typeof state !== 'object') continue
-
-                const appId = Number(state.appid)
-                const name = String(state.name ?? '')
+                const manifest = readManifest(raw, steamapps)
+                if (!manifest) continue
+                const existing = byId.get(manifest.appId)
                 if (
-                    !appId ||
-                    seen.has(appId) ||
-                    !name ||
-                    IGNORED.some((re) => re.test(name))
-                )
-                    continue
-
-                // StateFlags bit 4 = fully installed.
-                if (!(Number(state.StateFlags ?? 0) & 4)) continue
-                seen.add(appId)
-
-                const installdir = String(state.installdir ?? '').trim()
-                const safeDir =
-                    installdir &&
-                    installdir !== '.' &&
-                    installdir !== '..' &&
-                    !installdir.includes('/') &&
-                    !installdir.includes('\\')
-                        ? installdir
-                        : ''
-
-                games.push({
-                    id: `steam:${appId}`,
-                    title: name,
-                    launcher: 'steam',
-                    appId,
-                    installPath: safeDir
-                        ? path.join(steamapps, 'common', safeDir)
-                        : undefined,
-                    protonCompatible: isWindows ? undefined : true,
-                })
+                    !existing ||
+                    (!existing.fullyInstalled && manifest.fullyInstalled)
+                ) {
+                    byId.set(manifest.appId, manifest)
+                }
             } catch {
                 // skip unreadable manifest
             }
         }
     }
+
+    return [...byId.values()]
+}
+
+function readManifest(raw: string, steamapps: string): SteamAppManifest | null {
+    const state = parseVdf(raw).AppState
+    if (!state || typeof state !== 'object') return null
+
+    const appId = Number(state.appid)
+    const title = String(state.name ?? '')
+    if (!appId || !title) return null
+
+    const installdir = String(state.installdir ?? '').trim()
+    const safeDir =
+        installdir &&
+        installdir !== '.' &&
+        installdir !== '..' &&
+        !installdir.includes('/') &&
+        !installdir.includes('\\')
+            ? installdir
+            : ''
+
+    return {
+        appId,
+        title,
+        installPath: safeDir
+            ? path.join(steamapps, 'common', safeDir)
+            : undefined,
+        fullyInstalled: (Number(state.StateFlags ?? 0) & 4) !== 0,
+        bytesDownloaded: bytesField(state, 'BytesDownloaded'),
+        bytesToDownload: bytesField(state, 'BytesToDownload'),
+    }
+}
+
+function bytesField(state: { [key: string]: VdfValue }, key: string): number {
+    const value = Number(state[key] ?? 0)
+    if (!Number.isFinite(value) || value <= 0) return 0
+    return value
+}
+
+export function manifestToGame(manifest: SteamAppManifest): SteamGame {
+    return {
+        id: `steam:${manifest.appId}`,
+        title: manifest.title,
+        launcher: 'steam',
+        appId: manifest.appId,
+        installPath: manifest.installPath,
+        protonCompatible: isWindows ? undefined : true,
+    }
+}
+
+export async function getSteamGames(): Promise<SteamGame[]> {
+    const root = await findSteamRoot()
+    if (!root) return []
+
+    const games = (await listSteamManifests())
+        .filter(
+            (manifest) =>
+                manifest.fullyInstalled && !isIgnoredSteamTitle(manifest.title),
+        )
+        .map(manifestToGame)
 
     // Software, tools, and DLC stay out of the library. A missing or
     // unreadable cache keeps the installed list rather than hiding games.
@@ -159,6 +236,14 @@ export async function getSteamGames(): Promise<SteamGame[]> {
         const kind = types.get(game.appId)
         return !kind || kind.toLowerCase() === 'game'
     })
+}
+
+export async function lookupSteamAppTypes(
+    appIds: number[],
+): Promise<Map<number, string> | null> {
+    const root = await findSteamRoot()
+    if (!root) return null
+    return steamAppTypes(root, appIds)
 }
 
 async function steamAppTypes(

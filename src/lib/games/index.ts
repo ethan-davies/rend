@@ -45,6 +45,36 @@ export {
     type ArtSlot,
     type LibraryPrefs,
 } from './prefs'
+export {
+    clearApiKey,
+    connect,
+    detectAccount,
+    disconnect,
+    getAccounts,
+    ensureSteam,
+    getLibrary,
+    install,
+    openSteamPage,
+    refreshInstallProgress,
+    retryOwned,
+    setApiKey,
+    setHideNonGames,
+} from './steam/api'
+export {
+    getInstallToast,
+    onInstallProgress,
+    onSteamRescan,
+    subscribeInstallToast,
+} from './steam/install'
+export { getSteamSnapshot, subscribeSteam } from './steam/state'
+export type { SteamSnapshot } from './steam/state'
+export type {
+    SteamAccount,
+    SteamConnection,
+    SteamError,
+    SteamInstallState,
+    SteamLibraryEntry,
+} from './steam/types'
 
 // Scan every launcher and return one sorted list. A failing scanner never breaks the rest.
 export async function getGames(): Promise<Game[]> {

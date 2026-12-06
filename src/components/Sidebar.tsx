@@ -20,6 +20,11 @@ const links: Link[] = [
         icon: 'chart',
         path: '/statistics',
     },
+    {
+        text: 'Settings',
+        icon: 'gear',
+        path: '/settings',
+    },
 ]
 
 export default function Sidebar() {
@@ -31,11 +36,11 @@ export default function Sidebar() {
     }, [location.pathname])
 
     return (
-        <div className="w-[17.5rem] h-full border-r border-rend-secondary px-4">
+        <div className="h-full w-[17.5rem] border-r border-rend-secondary px-4">
             <div className="mt-6 flex w-full flex-col gap-1">
-                {links.map((link, index) => (
+                {links.map((link) => (
                     <NavItem
-                        key={index}
+                        key={link.path}
                         {...link}
                         isActive={link.path === activePath}
                     />

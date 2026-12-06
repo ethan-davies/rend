@@ -24,6 +24,11 @@ type Props = {
     layout?: 'grid' | 'list'
     lastPlayed?: string
     playtime?: string
+    mode?: 'play' | 'install' | 'installing'
+    progress?: number
+    showMenu?: boolean
+    installDisabled?: boolean
+    onInstall?: () => void
     onToggleFavourite: () => void
     onRename: (title: string) => void
     onArtOverride: (slot: ArtSlot, filename: string, url: string) => void
@@ -38,6 +43,11 @@ export default function GameCard({
     layout = 'grid',
     lastPlayed = 'Never',
     playtime = '0 minutes',
+    mode = 'play',
+    progress = 0,
+    showMenu = true,
+    installDisabled = false,
+    onInstall,
     onToggleFavourite,
     onRename,
     onArtOverride,
@@ -56,30 +66,68 @@ export default function GameCard({
             onError={() => setBroken(true)}
         />
     )
-    const artwork = playing ? (
-        <div className="relative">
-            {art}
-            <span className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-xs font-semibold text-white">
-                <span className="size-1.5 rounded-full bg-white" aria-hidden />
-                Playing
-            </span>
-        </div>
-    ) : (
-        <button
-            type="button"
-            aria-label={`Play ${title}`}
-            onClick={() => {
-                void playGame(game).catch(() => {})
-            }}
-            className="group/image relative block w-full cursor-pointer rounded-lg border-0 bg-transparent p-0"
-        >
-            {art}
-            <span className="pointer-events-none absolute inset-0 rounded-lg bg-black/50 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible/image:opacity-100" />
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible/image:opacity-100">
-                <Icon icon="play" size={32} color="#ffffff" />
-            </span>
-        </button>
-    )
+    const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100)
+    const artwork =
+        mode === 'installing' ? (
+            <div className="relative">
+                {art}
+                <span className="absolute top-2 left-2 rounded-full bg-black/75 px-2.5 py-1 text-xs font-semibold text-white">
+                    Installing
+                </span>
+                <div
+                    className="absolute inset-x-2 bottom-2 h-1.5 overflow-hidden rounded-full bg-black/60"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percent}
+                    aria-label={`Installing ${title}`}
+                >
+                    <div
+                        className="h-full bg-white"
+                        style={{ width: `${percent}%` }}
+                    />
+                </div>
+            </div>
+        ) : playing ? (
+            <div className="relative">
+                {art}
+                <span className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-xs font-semibold text-white">
+                    <span
+                        className="size-1.5 rounded-full bg-white"
+                        aria-hidden
+                    />
+                    Playing
+                </span>
+            </div>
+        ) : (
+            <button
+                type="button"
+                aria-label={
+                    mode === 'install' ? `Install ${title}` : `Play ${title}`
+                }
+                disabled={mode === 'install' && installDisabled}
+                onClick={() => {
+                    if (mode === 'install') {
+                        onInstall?.()
+                        return
+                    }
+                    void playGame(game).catch(() => {})
+                }}
+                className="group/image relative block w-full cursor-pointer rounded-lg border-0 bg-transparent p-0 disabled:cursor-default disabled:opacity-60"
+            >
+                {art}
+                <span className="pointer-events-none absolute inset-0 rounded-lg bg-black/50 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible/image:opacity-100 group-disabled/image:hidden" />
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible/image:opacity-100 group-disabled/image:hidden">
+                    {mode === 'install' ? (
+                        <span className="text-sm font-bold text-white">
+                            Install
+                        </span>
+                    ) : (
+                        <Icon icon="play" size={32} color="#ffffff" />
+                    )}
+                </span>
+            </button>
+        )
     const menu = (
         <GameMenu
             game={game}
@@ -92,7 +140,9 @@ export default function GameCard({
     )
     const name = (
         <div className="min-w-0">
-            <h2 className="truncate font-semibold text-rend-primary">{title}</h2>
+            <h2 className="truncate font-semibold text-rend-primary">
+                {title}
+            </h2>
             <p className="text-xs text-rend-tertiary">
                 {LAUNCHER_LABEL[game.launcher]}
             </p>
@@ -116,7 +166,7 @@ export default function GameCard({
                         {playtime}
                     </p>
                 </div>
-                {menu}
+                {showMenu ? menu : null}
             </div>
         )
     }
@@ -126,7 +176,7 @@ export default function GameCard({
             {artwork}
             <div className="mt-2 flex items-center justify-between gap-2 px-1">
                 {name}
-                {menu}
+                {showMenu ? menu : null}
             </div>
         </div>
     )

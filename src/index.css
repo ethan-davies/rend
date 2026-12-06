@@ -5,6 +5,7 @@
     /* Prefer locally installed Satoshi when present; otherwise system UI fonts. */
     --font-sans: 'Satoshi', 'Segoe UI', system-ui, sans-serif;
     --color-rend-background: #161616;
+    --color-rend-card: #1a1a1a;
     --color-rend-primary: #fff;
     --color-rend-secondary: #242424;
     --color-rend-tertiary: #bcbcbc;
