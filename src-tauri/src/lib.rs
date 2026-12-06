@@ -5,6 +5,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::Manager;
 
 mod appinfo;
+mod igdb;
 mod steam_cmd;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -32,6 +33,11 @@ pub fn run() {
             steam_cmd::steam_web_get,
             steam_cmd::steam_data_read,
             steam_cmd::steam_data_write,
+            igdb::igdb_status,
+            igdb::igdb_connect,
+            igdb::igdb_disconnect,
+            igdb::igdb_lookup_game,
+            open_https,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -65,12 +71,7 @@ fn reg_query() -> Result<String, String> {
     #[cfg(windows)]
     {
         let output = std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Valve\Steam",
-                "/v",
-                "SteamPath",
-            ])
+            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
             .output()
             .map_err(|e| e.to_string())?;
         if !output.status.success() {
@@ -98,10 +99,55 @@ fn open_url(url: String) -> Result<(), String> {
     }
     if url == "https://steamcommunity.com/dev/apikey"
         || url == "https://steamcommunity.com/my/edit/settings"
+        || url == "https://dev.twitch.tv/console/apps"
     {
         return open_with_shell(&url);
     }
     Err("unsupported url".into())
+}
+
+/// User-opened https link. Rejects anything cmd.exe could reinterpret.
+#[tauri::command]
+fn open_https(url: String) -> Result<(), String> {
+    if !is_public_https(&url) {
+        return Err("unsupported url".into());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        open_with_shell(&url)
+    }
+}
+
+fn is_public_https(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if rest.is_empty()
+        || url.len() > 2000
+        || rest.contains('@')
+        || rest.contains('\\')
+        || url.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '"' | ' ' | '<' | '>' | '^' | '|' | '`' | '{' | '}')
+        })
+    {
+        return false;
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    !host.is_empty()
+        && host.contains('.')
+        && !host.eq_ignore_ascii_case("localhost")
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
 }
 
 #[tauri::command]
@@ -446,7 +492,9 @@ fn allowed_url(url: &str) -> bool {
         .split(':')
         .next()
         .unwrap_or("");
-    HTTP_HOSTS.iter().any(|allowed| host.eq_ignore_ascii_case(allowed))
+    HTTP_HOSTS
+        .iter()
+        .any(|allowed| host.eq_ignore_ascii_case(allowed))
 }
 
 fn http_client() -> &'static reqwest::Client {

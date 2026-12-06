@@ -35,6 +35,10 @@ export interface RiotGame extends BaseGame {
 
 export type Game = EpicGame | SteamGame | RiotGame
 
+export function gameRoute(id: string): string {
+    return `/game/${encodeURIComponent(id)}`
+}
+
 export interface GameArt {
     header?: string // ~460x215 banner
     cover?: string // 600x900 portrait

@@ -7,7 +7,9 @@ import {
     type FormEvent,
     type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
+    gameRoute,
     openDir,
     saveArtOverride,
     type ArtSlot,
@@ -41,6 +43,7 @@ export default function GameMenu({
     onRename,
     onArtOverride,
 }: Props) {
+    const navigate = useNavigate()
     const menuId = useId()
     const inputRef = useRef<HTMLInputElement>(null)
     const slotRef = useRef<ArtSlot>('banner')
@@ -170,6 +173,13 @@ export default function GameMenu({
                         </form>
                     ) : (
                         <>
+                            <DropdownMenuItem
+                                onSelect={() => navigate(gameRoute(game.id))}
+                            >
+                                <ItemIcon icon="info" />
+                                View details
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
                             <DropdownMenuItem
                                 disabled={!canUsePath}
                                 onSelect={(event) => {

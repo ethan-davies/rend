@@ -16,6 +16,58 @@
     --color-chart-5: #bcbcbc;
 }
 
+@keyframes rend-slide-next {
+    from {
+        transform: translateX(100%);
+    }
+    to {
+        transform: translateX(0);
+    }
+}
+
+@keyframes rend-slide-prev {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(0);
+    }
+}
+
+@keyframes rend-slide-out-next {
+    from {
+        transform: translateX(0);
+    }
+    to {
+        transform: translateX(-100%);
+    }
+}
+
+@keyframes rend-slide-out-prev {
+    from {
+        transform: translateX(0);
+    }
+    to {
+        transform: translateX(100%);
+    }
+}
+
+@utility animate-slide-next {
+    animation: rend-slide-next 0.45s ease both;
+}
+
+@utility animate-slide-prev {
+    animation: rend-slide-prev 0.45s ease both;
+}
+
+@utility animate-slide-out-next {
+    animation: rend-slide-out-next 0.45s ease both;
+}
+
+@utility animate-slide-out-prev {
+    animation: rend-slide-out-prev 0.45s ease both;
+}
+
 @layer base {
     body {
         @apply bg-rend-background select-none;

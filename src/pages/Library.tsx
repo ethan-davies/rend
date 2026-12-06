@@ -7,18 +7,20 @@ import {
     useSyncExternalStore,
     type ReactNode,
 } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import GameCard from '../components/UI/GameCard'
 import Icon from '../components/UI/Icon'
 import { Input } from '../components/UI/Input'
 import { Skeleton } from '../components/UI/Skeleton'
 import Button from '../components/UI/Button'
+import { igdbStatus } from '../lib/igdb'
 import {
     FALLBACK_BANNER,
     displayTitle,
     formatLastPlayed,
     formatPlaytime,
+    gameRoute,
     getCachedBanner,
     getGames,
     getLibrary,
@@ -118,6 +120,7 @@ function matchesQuery(
 }
 
 export default function Library() {
+    const navigate = useNavigate()
     const [games, setGames] = useState<Game[]>([])
     const [entries, setEntries] = useState<SteamLibraryEntry[]>([])
     const [banners, setBanners] = useState<Record<string, string>>({})
@@ -129,6 +132,7 @@ export default function Library() {
     const [filter, setFilter] = useState<InstallFilter>(readFilter)
     const [heroBroken, setHeroBroken] = useState(false)
     const [actionError, setActionError] = useState('')
+    const [igdbConnected, setIgdbConnected] = useState(false)
     const [now, setNow] = useState(() => Date.now())
     const play = useSyncExternalStore(subscribePlay, getPlaySnapshot)
     const steam = useSyncExternalStore(subscribeSteam, getSteamSnapshot)
@@ -140,6 +144,20 @@ export default function Library() {
         steam.connection.status,
         steam.connection.status === 'error' ? steam.connection.reason : '',
     ].join(':')
+
+    useEffect(() => {
+        let cancelled = false
+        void igdbStatus()
+            .then((status) => {
+                if (!cancelled) setIgdbConnected(status.state === 'connected')
+            })
+            .catch(() => {
+                if (!cancelled) setIgdbConnected(false)
+            })
+        return () => {
+            cancelled = true
+        }
+    }, [])
 
     useEffect(() => {
         let cancelled = false
@@ -344,16 +362,31 @@ export default function Library() {
             item={item}
             layout={view}
             installDisabled={!steam.steamFound}
+            installOpensDetails={igdbConnected}
             onInstall={() => {
-                if (item.game.launcher !== 'steam') return
+                const game = item.game
+                if (game.launcher !== 'steam') return
                 setActionError('')
-                void install(item.game.appId).catch((error: unknown) => {
-                    setActionError(
-                        error instanceof Error
-                            ? error.message
-                            : 'Could not start the install.',
-                    )
-                })
+                void (async () => {
+                    try {
+                        const status = await igdbStatus()
+                        if (status.state === 'connected') {
+                            navigate(gameRoute(game.id))
+                            return
+                        }
+                    } catch {
+                        // IGDB status is unavailable, so install from the library.
+                    }
+                    try {
+                        await install(game.appId)
+                    } catch (error: unknown) {
+                        setActionError(
+                            error instanceof Error
+                                ? error.message
+                                : 'Could not start the install.',
+                        )
+                    }
+                })()
             }}
             onToggleFavourite={() =>
                 setPrefs((current) => toggleFavourite(current, item.game.id))
@@ -481,6 +514,18 @@ export default function Library() {
                                               )}
                                     </span>
                                 </div>
+                                <Link
+                                    to={gameRoute(featured.id)}
+                                    className="flex items-center gap-1 self-center text-sm font-semibold text-[#BBBBBB] transition-colors hover:text-rend-primary"
+                                >
+                                    Details
+                                    <Icon
+                                        icon="chevron"
+                                        size={14}
+                                        color="currentColor"
+                                        className="-rotate-90"
+                                    />
+                                </Link>
                             </div>
                         </div>
                     ) : null}
@@ -754,6 +799,7 @@ function LibraryCard({
     item,
     layout,
     installDisabled,
+    installOpensDetails,
     onInstall,
     onToggleFavourite,
     onRename,
@@ -762,6 +808,7 @@ function LibraryCard({
     item: RowCard
     layout: LibraryView
     installDisabled: boolean
+    installOpensDetails: boolean
     onInstall: () => void
     onToggleFavourite: () => void
     onRename: (title: string) => void
@@ -799,6 +846,7 @@ function LibraryCard({
             progress={item.progress}
             showMenu={item.showMenu}
             installDisabled={installDisabled}
+            installOpensDetails={installOpensDetails}
             onInstall={onInstall}
             onToggleFavourite={onToggleFavourite}
             onRename={onRename}

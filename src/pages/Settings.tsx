@@ -22,6 +22,13 @@ import {
 import { Input } from '../components/UI/Input'
 import { Separator } from '../components/UI/Separator'
 import {
+    igdbConnect,
+    igdbDisconnect,
+    igdbStatus,
+    openTwitchConsole,
+    type IgdbStatus,
+} from '../lib/igdb'
+import {
     clearApiKey,
     connect,
     detectAccount,
@@ -383,6 +390,10 @@ export default function Settings() {
                 </p>
             </section>
 
+            <Separator className="my-8" />
+
+            <IgdbSection />
+
             <Dialog open={accountOpen} onOpenChange={setAccountOpen}>
                 <DialogContent>
                     <DialogHeader>
@@ -575,6 +586,216 @@ function AccountFields({
                 </div>
             </div>
         </div>
+    )
+}
+
+function errorText(error: unknown): string {
+    if (typeof error === 'string' && error) return error
+    if (error instanceof Error && error.message) return error.message
+    if (
+        typeof error === 'object' &&
+        error !== null &&
+        'message' in error &&
+        typeof error.message === 'string' &&
+        error.message
+    ) {
+        return error.message
+    }
+    return 'Something went wrong.'
+}
+
+function IgdbSection() {
+    const [status, setStatus] = useState<IgdbStatus>({
+        state: 'disconnected',
+        saved: false,
+    })
+    const [clientId, setClientId] = useState('')
+    const [clientSecret, setClientSecret] = useState('')
+    const [busy, setBusy] = useState<'connect' | 'disconnect' | null>(null)
+    const [disconnectOpen, setDisconnectOpen] = useState(false)
+
+    useEffect(() => {
+        void igdbStatus()
+            .then(setStatus)
+            .catch(() => {
+                setStatus({
+                    state: 'error',
+                    saved: false,
+                    message: "Couldn't read the saved IGDB settings.",
+                })
+            })
+    }, [])
+
+    async function run(
+        kind: 'connect' | 'disconnect',
+        task: () => Promise<IgdbStatus | void>,
+    ) {
+        setBusy(kind)
+        try {
+            const next = await task()
+            if (next) setStatus(next)
+        } catch (error) {
+            setStatus((current) => ({
+                ...current,
+                message: errorText(error),
+            }))
+        } finally {
+            setBusy(null)
+        }
+    }
+
+    const connected = status.state === 'connected'
+
+    return (
+        <section>
+            <h2 className="text-sm font-semibold text-rend-tertiary">IGDB</h2>
+            {connected ? (
+                <div className="mt-4 flex flex-col gap-3">
+                    <p className="text-sm text-rend-primary">
+                        Connected to IGDB.
+                    </p>
+                    {status.message ? (
+                        <p className="text-sm text-rend-primary">
+                            {status.message}
+                        </p>
+                    ) : null}
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            variant="secondary"
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() => setDisconnectOpen(true)}
+                        >
+                            Disconnect
+                        </Button>
+                    </div>
+                </div>
+            ) : (
+                <form
+                    className="mt-4 flex flex-col gap-3"
+                    onSubmit={(event) => {
+                        event.preventDefault()
+                        void run('connect', async () => {
+                            const next = await igdbConnect(
+                                clientId,
+                                clientSecret,
+                            )
+                            if (next.state === 'connected') {
+                                setClientId('')
+                                setClientSecret('')
+                            }
+                            return next
+                        })
+                    }}
+                >
+                    <p className="text-sm text-rend-primary">
+                        Twitch client ID and client secret. Rend uses them to
+                        read game metadata from IGDB. They stay in the system
+                        keychain.
+                    </p>
+                    <p className="text-sm text-rend-primary">
+                        Set the client type to Confidential. Public clients
+                        cannot keep a client secret. IGDB does not use the
+                        redirect, so set OAuth Redirect URLs to
+                        http://localhost.
+                    </p>
+                    {status.message ? (
+                        <p className="text-sm text-rend-primary">
+                            {status.message}
+                        </p>
+                    ) : null}
+                    <Input
+                        aria-label="Twitch client ID"
+                        autoComplete="off"
+                        placeholder="Client ID"
+                        value={clientId}
+                        disabled={busy !== null}
+                        onChange={(event) => setClientId(event.target.value)}
+                    />
+                    <Input
+                        type="password"
+                        aria-label="Twitch client secret"
+                        autoComplete="off"
+                        placeholder="Client secret"
+                        value={clientSecret}
+                        disabled={busy !== null}
+                        onChange={(event) =>
+                            setClientSecret(event.target.value)
+                        }
+                    />
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            variant="primary"
+                            type="submit"
+                            disabled={
+                                busy !== null ||
+                                !clientId.trim() ||
+                                !clientSecret.trim()
+                            }
+                        >
+                            {busy === 'connect' ? 'Connecting…' : 'Connect'}
+                        </Button>
+                        <Button
+                            variant="secondary"
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() => {
+                                void openTwitchConsole().catch(() => {
+                                    setStatus((current) => ({
+                                        ...current,
+                                        message:
+                                            "Couldn't open the Twitch console.",
+                                    }))
+                                })
+                            }}
+                        >
+                            Twitch console
+                        </Button>
+                        {status.saved ? (
+                            <Button
+                                variant="secondary"
+                                type="button"
+                                disabled={busy !== null}
+                                onClick={() => setDisconnectOpen(true)}
+                            >
+                                Disconnect
+                            </Button>
+                        ) : null}
+                    </div>
+                </form>
+            )}
+            <AlertDialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Disconnect IGDB?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            This removes the saved Twitch client ID and client
+                            secret from the keychain.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel disabled={busy !== null}>
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={busy !== null}
+                            onClick={(event) => {
+                                event.preventDefault()
+                                void run('disconnect', async () => {
+                                    const next = await igdbDisconnect()
+                                    setDisconnectOpen(false)
+                                    setClientId('')
+                                    setClientSecret('')
+                                    return next
+                                })
+                            }}
+                        >
+                            Disconnect
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </section>
     )
 }
 

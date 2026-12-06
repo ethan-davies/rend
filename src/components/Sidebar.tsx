@@ -42,7 +42,12 @@ export default function Sidebar() {
                     <NavItem
                         key={link.path}
                         {...link}
-                        isActive={link.path === activePath}
+                        isActive={
+                            link.path === '/'
+                                ? activePath === '/' ||
+                                  activePath.startsWith('/game/')
+                                : link.path === activePath
+                        }
                     />
                 ))}
             </div>

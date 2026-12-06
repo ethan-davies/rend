@@ -8,10 +8,7 @@ const MAX_APPS: usize = 20_000;
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 #[tauri::command]
-pub fn steam_app_types(
-    path: String,
-    app_ids: Vec<u32>,
-) -> Result<HashMap<u32, String>, String> {
+pub fn steam_app_types(path: String, app_ids: Vec<u32>) -> Result<HashMap<u32, String>, String> {
     if app_ids.len() > MAX_APPS {
         return Err("too many apps".into());
     }
@@ -126,14 +123,7 @@ fn app_kind(
     type_keys: &HashSet<u32>,
 ) -> Option<String> {
     let mut cursor = 0;
-    match walk(
-        vdf,
-        &mut cursor,
-        false,
-        keys,
-        common_keys,
-        type_keys,
-    ) {
+    match walk(vdf, &mut cursor, false, keys, common_keys, type_keys) {
         Walk::Found(kind) if !kind.is_empty() => Some(kind),
         _ => None,
     }

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
     FALLBACK_BANNER,
+    gameRoute,
     playGame,
     type ArtSlot,
     type Game,
@@ -28,6 +30,7 @@ type Props = {
     progress?: number
     showMenu?: boolean
     installDisabled?: boolean
+    installOpensDetails?: boolean
     onInstall?: () => void
     onToggleFavourite: () => void
     onRename: (title: string) => void
@@ -47,6 +50,7 @@ export default function GameCard({
     progress = 0,
     showMenu = true,
     installDisabled = false,
+    installOpensDetails = false,
     onInstall,
     onToggleFavourite,
     onRename,
@@ -103,9 +107,17 @@ export default function GameCard({
             <button
                 type="button"
                 aria-label={
-                    mode === 'install' ? `Install ${title}` : `Play ${title}`
+                    mode === 'install'
+                        ? installOpensDetails
+                            ? `View ${title}`
+                            : `Install ${title}`
+                        : `Play ${title}`
                 }
-                disabled={mode === 'install' && installDisabled}
+                disabled={
+                    mode === 'install' &&
+                    installDisabled &&
+                    !installOpensDetails
+                }
                 onClick={() => {
                     if (mode === 'install') {
                         onInstall?.()
@@ -120,7 +132,7 @@ export default function GameCard({
                 <span className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible/image:opacity-100 group-disabled/image:hidden">
                     {mode === 'install' ? (
                         <span className="text-sm font-bold text-white">
-                            Install
+                            {installOpensDetails ? 'Click to view' : 'Install'}
                         </span>
                     ) : (
                         <Icon icon="play" size={32} color="#ffffff" />
@@ -140,9 +152,12 @@ export default function GameCard({
     )
     const name = (
         <div className="min-w-0">
-            <h2 className="truncate font-semibold text-rend-primary">
+            <Link
+                to={gameRoute(game.id)}
+                className="block truncate font-semibold text-rend-primary hover:underline"
+            >
                 {title}
-            </h2>
+            </Link>
             <p className="text-xs text-rend-tertiary">
                 {LAUNCHER_LABEL[game.launcher]}
             </p>

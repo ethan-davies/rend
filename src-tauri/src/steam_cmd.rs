@@ -381,4 +381,3 @@ fn decode_output(bytes: &[u8]) -> String {
     }
     String::from_utf8_lossy(bytes).into_owned()
 }
-
